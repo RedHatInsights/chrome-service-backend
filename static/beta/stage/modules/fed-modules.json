@@ -522,21 +522,6 @@
             }
         ]
     },
-    "ros": {
-        "manifestLocation": "/apps/ros/fed-mods.json",
-        "isFedramp": true,
-        "modules": [
-            {
-                "id": "ros",
-                "module": "./RootApp",
-                "routes": [
-                    {
-                        "pathname": "/insights/ros"
-                    }
-                ]
-            }
-        ]
-    },
     "remediations": {
         "manifestLocation": "/apps/remediations/fed-mods.json",
         "modules": [

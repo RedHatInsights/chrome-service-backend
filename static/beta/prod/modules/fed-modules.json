@@ -415,23 +415,6 @@
             }
         ]
     },
-    "registration": {
-        "manifestLocation": "/apps/registration/fed-mods.json",
-        "modules": [
-            {
-                "id": "registration",
-                "module": "./RootApp",
-                "routes": [
-                    {
-                        "pathname": "/insights/registration"
-                    },
-                    {
-                        "pathname": "/ansible/registration"
-                    }
-                ]
-            }
-        ]
-    },
     "remediations": {
         "manifestLocation": "/apps/remediations/fed-mods.json",
         "modules": [

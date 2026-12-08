@@ -538,26 +538,6 @@
           }
       ]
   },
-  "registration": {
-    "analytics": {
-        "APIKey": "aMINBssUhXV1okzk7ZBaqwdTgtA0ySpg"
-    },
-      "manifestLocation": "/apps/registration/fed-mods.json",
-      "modules": [
-          {
-              "id": "registration",
-              "module": "./RootApp",
-              "routes": [
-                  {
-                      "pathname": "/insights/registration"
-                  },
-                  {
-                      "pathname": "/ansible/registration"
-                  }
-              ]
-          }
-      ]
-  },
   "remediations": {
     "analytics": {
         "APIKey": "aMINBssUhXV1okzk7ZBaqwdTgtA0ySpg"

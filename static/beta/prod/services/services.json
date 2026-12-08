@@ -47,14 +47,7 @@
             "description": "Plan, measure, and scale your automation using actionable data."
           },
           "ansible.inventory",
-          "ansible.inventory-lightspeed",
-          {
-            "title": "Registration Assistant",
-            "filterable": false,
-            "href": "/ansible/registration",
-            "icon": "AnsibleIcon",
-            "description": "Register your Ansible Automation Platform systems with the Red Hat Insights Client to view them on the Red Hat Hybrid Cloud Console."
-          }
+          "ansible.inventory-lightspeed"
         ]
       }
     ]
@@ -578,21 +571,7 @@
         "title": "Red Hat Enterprise Linux",
         "links": [
           "insights.activationKeys",
-          "insights.registerSystems",
           "insights.stalenessAndDeletion"
-        ]
-      },
-      {
-        "isGroup": true,
-        "title": "Ansible",
-        "links": [
-          {
-            "title": "Registration Assistant",
-            "filterable": false,
-            "href": "/ansible/registration",
-            "icon": "AnsibleIcon",
-            "description": "Register your Ansible Automation Platform systems with the Red Hat Insights Client to view them on the Red Hat Hybrid Cloud Console."
-          }
         ]
       },
       {

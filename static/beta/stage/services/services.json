@@ -615,5 +615,44 @@
         ]
       }
     ]
+  },
+  {
+    "id": "downloads",
+    "title": "Downloads",
+    "description": "Product downloads",
+    "links": [
+      {
+        "isGroup": true,
+        "title": "Product downloads",
+        "id": "productDownloads",
+        "links": [
+          {
+            "isExternal": true,
+            "href": "https://access.redhat.com/downloads/content/rhel",
+            "title": "Red Hat Enterprise Linux"
+          },
+          {
+            "isExternal": true,
+            "href": "https://access.redhat.com/downloads/content/290",
+            "title": "Red Hat OpenShift"
+          },
+          {
+            "isExternal": true,
+            "href": "https://access.redhat.com/downloads/content/480",
+            "title": "Red Hat Ansible Automation Platform"
+          },
+          {
+            "isExternal": true,
+            "href": "https://access.redhat.com/downloads/content/application-services",
+            "title": "Application Services"
+          },
+          {
+            "isExternal": true,
+            "href": "https://access.redhat.com/downloads/content/250",
+            "title": "Red Hat Satellite"
+          }
+        ]
+      }
+    ]
   }
 ]

@@ -5,150 +5,122 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
-	"path/filepath"
 	"strconv"
 	"time"
 
-	"github.com/joho/godotenv"
+	"github.com/RedHatInsights/chrome-service-backend/rest/database"
+	"github.com/RedHatInsights/chrome-service-backend/rest/service"
+	"github.com/sirupsen/logrus"
+	"gorm.io/gorm"
 )
 
 const (
-	defaultOutputPath = "static/specs-generated.json"
-	envFEOAPISpec     = "FEO_API_SPEC"
-	envOutputPath     = "FETCH_SPECS_TARGET"
-	envHTTPTimeout    = "FETCH_SPECS_TIMEOUT"
-	defaultTimeout    = 60 * time.Second
-	maxBodySize       = 32 << 20 // 32MB
+	indexURL       = "https://console.redhat.com/api/chrome-service/v1/static/api-specs-generated.json"
+	envHTTPTimeout = "FETCH_SPECS_TIMEOUT"
+	defaultTimeout = 60 * time.Second
+	maxBodySize    = 32 << 20
 )
 
-// apiSpecInput matches FEO_API_SPEC / frontend-operator APISpecInfo (see frontend_types.go).
 type apiSpecInput struct {
 	URL          string   `json:"url"`
 	BundleLabels []string `json:"bundleLabels"`
 	FrontendName string   `json:"frontendName"`
 }
 
-// specOutputEntry is one resolved OpenAPI document plus metadata from the index.
-type specOutputEntry struct {
-	URL          string          `json:"url"`
-	BundleLabels []string        `json:"bundleLabels"`
-	Spec         json.RawMessage `json:"spec"`
+func main() {
+	if err := database.Init(); err != nil {
+		logrus.WithField("error_type", fmt.Sprintf("%T", err)).Fatal("API docs database initialization failed")
+	}
+	if err := refresh(database.DB, &http.Client{Timeout: getHTTPTimeout()}, indexURL); err != nil {
+		logrus.WithError(err).Fatal("API docs refresh failed; previous snapshot retained")
+	}
+	logrus.Info("API docs refresh published")
 }
 
-func main() {
-	_ = godotenv.Load()
-
-	outputPath := getOutputPath()
-	timeout := getHTTPTimeout()
-
-	raw := os.Getenv(envFEOAPISpec)
-	if raw == "" {
-		fmt.Fprintf(os.Stderr, "%s is not set; writing empty object to %s\n", envFEOAPISpec, outputPath)
-		if err := writeOutput(outputPath, map[string][]specOutputEntry{}); err != nil {
-			fmt.Fprintf(os.Stderr, "failed to write output: %v\n", err)
-			os.Exit(1)
-		}
-		return
+func refresh(db *gorm.DB, client *http.Client, source string) error {
+	body, err := fetchURL(client, source)
+	if err != nil {
+		return fmt.Errorf("fetch API docs index: %w", err)
 	}
-
 	var entries []apiSpecInput
-	if err := json.Unmarshal([]byte(raw), &entries); err != nil {
-		fmt.Fprintf(os.Stderr, "invalid %s JSON: %v\n", envFEOAPISpec, err)
-		os.Exit(1)
+	if err := json.Unmarshal(body, &entries); err != nil {
+		return fmt.Errorf("parse API docs index: %w", err)
 	}
-
-	out := make(map[string][]specOutputEntry)
-	client := &http.Client{Timeout: timeout}
-
-	for _, e := range entries {
-		if e.URL == "" {
-			fmt.Fprintf(os.Stderr, "skipping entry with empty url (frontendName=%q)\n", e.FrontendName)
+	base, err := url.Parse(source)
+	if err != nil {
+		return fmt.Errorf("parse index URL: %w", err)
+	}
+	docs := make(service.ApiDocs)
+	for _, entry := range entries {
+		if entry.URL == "" || entry.FrontendName == "" {
+			logrus.Warn("skipping API docs index entry missing URL or frontend name")
 			continue
 		}
-		if e.FrontendName == "" {
-			fmt.Fprintf(os.Stderr, "skipping entry with empty frontendName (url=%q)\n", e.URL)
-			continue
-		}
-
-		body, status, err := fetchURL(client, e.URL)
+		ref, err := url.Parse(entry.URL)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "fetch failed for %q: %v\n", e.URL, err)
+			logrus.WithFields(logrus.Fields{"frontend": entry.FrontendName, "error_type": fmt.Sprintf("%T", err)}).Warn("invalid API spec URL")
 			continue
 		}
-		if status < 200 || status >= 300 {
-			fmt.Fprintf(os.Stderr, "fetch failed for %q: HTTP %d\n", e.URL, status)
+		resolved := base.ResolveReference(ref)
+		if (resolved.Scheme != "https" && resolved.Scheme != "http") || resolved.Host == "" || resolved.User != nil {
+			logrus.Warn("invalid API spec URL scheme or host")
 			continue
 		}
-
-		if !json.Valid(body) {
-			fmt.Fprintf(os.Stderr, "response is not valid JSON for %q; skipping\n", e.URL)
+		body, err := fetchURL(client, resolved.String())
+		if err != nil {
+			logrus.WithFields(logrus.Fields{"frontend": entry.FrontendName, "error_type": fmt.Sprintf("%T", err)}).Warn("API spec download failed")
 			continue
 		}
-
-		out[e.FrontendName] = append(out[e.FrontendName], specOutputEntry{
-			URL:          e.URL,
-			BundleLabels: e.BundleLabels,
-			Spec:         json.RawMessage(body),
+		var version struct {
+			OpenAPI string `json:"openapi"`
+			Swagger string `json:"swagger"`
+		}
+		if err := json.Unmarshal(body, &version); err != nil || (version.OpenAPI == "" && version.Swagger == "") {
+			logrus.WithField("frontend", entry.FrontendName).Warn("API spec response is not an OpenAPI document")
+			continue
+		}
+		docs[entry.FrontendName] = append(docs[entry.FrontendName], service.ApiDocEntry{
+			URL: entry.URL, BundleLabels: entry.BundleLabels, Spec: json.RawMessage(body),
 		})
 	}
-
-	if err := writeOutput(outputPath, out); err != nil {
-		fmt.Fprintf(os.Stderr, "failed to write output: %v\n", err)
-		os.Exit(1)
+	if len(docs) == 0 {
+		return fmt.Errorf("no API specs downloaded successfully")
 	}
-
-	fmt.Printf("Wrote %s (%d frontend keys)\n", outputPath, len(out))
-}
-
-func getOutputPath() string {
-	if path := os.Getenv(envOutputPath); path != "" {
-		return path
+	if err := service.PublishApiDocs(db, docs); err != nil {
+		return fmt.Errorf("publish API docs: %w", err)
 	}
-	return defaultOutputPath
+	return nil
 }
 
 func getHTTPTimeout() time.Duration {
-	if timeoutStr := os.Getenv(envHTTPTimeout); timeoutStr != "" {
-		if seconds, err := strconv.Atoi(timeoutStr); err == nil && seconds > 0 {
-			return time.Duration(seconds) * time.Second
-		}
+	if seconds, err := strconv.Atoi(os.Getenv(envHTTPTimeout)); err == nil && seconds > 0 {
+		return time.Duration(seconds) * time.Second
 	}
 	return defaultTimeout
 }
 
-func fetchURL(client *http.Client, url string) ([]byte, int, error) {
-	req, err := http.NewRequest(http.MethodGet, url, nil)
+func fetchURL(client *http.Client, address string) ([]byte, error) {
+	req, err := http.NewRequest(http.MethodGet, address, nil)
 	if err != nil {
-		return nil, 0, err
+		return nil, err
 	}
 	req.Header.Set("Accept", "application/json")
-
 	res, err := client.Do(req)
 	if err != nil {
-		return nil, 0, err
+		return nil, err
 	}
 	defer res.Body.Close()
-
-	body, err := io.ReadAll(io.LimitReader(res.Body, maxBodySize))
+	if res.StatusCode < 200 || res.StatusCode >= 300 {
+		return nil, fmt.Errorf("HTTP %d", res.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(res.Body, maxBodySize+1))
 	if err != nil {
-		return nil, res.StatusCode, err
+		return nil, err
 	}
-	return body, res.StatusCode, nil
-}
-
-func writeOutput(outputPath string, data map[string][]specOutputEntry) error {
-	cwd, err := filepath.Abs(".")
-	if err != nil {
-		return err
+	if len(body) > maxBodySize {
+		return nil, fmt.Errorf("response exceeds %d bytes", maxBodySize)
 	}
-	path := filepath.Join(cwd, outputPath)
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
-	encoded, err := json.MarshalIndent(data, "", "  ")
-	if err != nil {
-		return err
-	}
-	return os.WriteFile(path, encoded, 0o644)
+	return body, nil
 }

@@ -20,7 +20,7 @@ help:
 	@echo "  - port: http server port 'make dev-static-node port=8888'"
 	@echo "audit 		 	- run grype audit on the docker image"
 	@echo "generate-search-index 	- generate search index"
-	@echo "fetch-specs           	- fetch OpenAPI specs into static/specs-generated.json (FEO_API_SPEC)"
+	@echo "fetch-specs           	- fetch OpenAPI specs into the shared database"
 
 port?=8000
 ENV_FILE?=.env

@@ -1,20 +1,90 @@
 package main
 
 import (
+	"bytes"
+	"embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/RedHatInsights/chrome-service-backend/rest/database"
 	"github.com/RedHatInsights/chrome-service-backend/rest/service"
+	jsonschema "github.com/santhosh-tekuri/jsonschema/v6"
 	"github.com/sirupsen/logrus"
 	"gorm.io/gorm"
 )
+
+//go:embed schemas/*.json
+var specSchemas embed.FS
+
+type httpStatusError struct{ status int }
+
+func (e *httpStatusError) Error() string { return fmt.Sprintf("HTTP %d", e.status) }
+
+type noExternalSchemaLoader struct{}
+
+func (noExternalSchemaLoader) Load(string) (any, error) {
+	return nil, errors.New("external schema loading disabled")
+}
+
+func compileSpecSchemas() (map[string]*jsonschema.Schema, error) {
+	compiler := jsonschema.NewCompiler()
+	compiler.UseLoader(noExternalSchemaLoader{})
+	schemas := make(map[string]*jsonschema.Schema)
+	for _, version := range []string{"swagger-2.0", "openapi-3.0", "openapi-3.1", "openapi-3.2"} {
+		name := "schemas/" + version + ".json"
+		data, err := specSchemas.ReadFile(name)
+		if err != nil {
+			return nil, err
+		}
+		doc, err := jsonschema.UnmarshalJSON(bytes.NewReader(data))
+		if err != nil {
+			return nil, err
+		}
+		if err := compiler.AddResource(name, doc); err != nil {
+			return nil, err
+		}
+		schema, err := compiler.Compile(name)
+		if err != nil {
+			return nil, fmt.Errorf("compile %s: %w", version, err)
+		}
+		schemas[version] = schema
+	}
+	return schemas, nil
+}
+
+func validateSpec(body []byte, schemas map[string]*jsonschema.Schema) error {
+	doc, err := jsonschema.UnmarshalJSON(bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	obj, ok := doc.(map[string]any)
+	if !ok {
+		return errors.New("document must be an object")
+	}
+	var schema *jsonschema.Schema
+	if swagger, ok := obj["swagger"].(string); ok && swagger == "2.0" {
+		schema = schemas["swagger-2.0"]
+	} else if version, ok := obj["openapi"].(string); ok {
+		for _, minor := range []string{"3.0", "3.1", "3.2"} {
+			if strings.HasPrefix(version, minor+".") {
+				schema = schemas["openapi-"+minor]
+				break
+			}
+		}
+	}
+	if schema == nil {
+		return errors.New("unsupported OpenAPI version")
+	}
+	return schema.Validate(doc)
+}
 
 const (
 	indexURL       = "https://console.redhat.com/api/chrome-service/v1/static/api-specs-generated.json"
@@ -40,6 +110,10 @@ func main() {
 }
 
 func refresh(db *gorm.DB, client *http.Client, source string) error {
+	schemas, err := compileSpecSchemas()
+	if err != nil {
+		return fmt.Errorf("initialize API spec validation: %w", err)
+	}
 	body, err := fetchURL(client, source)
 	if err != nil {
 		return fmt.Errorf("fetch API docs index: %w", err)
@@ -64,21 +138,18 @@ func refresh(db *gorm.DB, client *http.Client, source string) error {
 			continue
 		}
 		resolved := base.ResolveReference(ref)
-		if (resolved.Scheme != "https" && resolved.Scheme != "http") || resolved.Host == "" || resolved.User != nil {
-			logrus.Warn("invalid API spec URL scheme or host")
-			continue
-		}
 		body, err := fetchURL(client, resolved.String())
 		if err != nil {
-			logrus.WithFields(logrus.Fields{"frontend": entry.FrontendName, "error_type": fmt.Sprintf("%T", err)}).Warn("API spec download failed")
+			fields := logrus.Fields{"frontend": entry.FrontendName, "error_type": fmt.Sprintf("%T", err)}
+			var statusErr *httpStatusError
+			if errors.As(err, &statusErr) {
+				fields["http_status"] = statusErr.status
+			}
+			logrus.WithFields(fields).Warn("API spec download failed")
 			continue
 		}
-		var version struct {
-			OpenAPI string `json:"openapi"`
-			Swagger string `json:"swagger"`
-		}
-		if err := json.Unmarshal(body, &version); err != nil || (version.OpenAPI == "" && version.Swagger == "") {
-			logrus.WithField("frontend", entry.FrontendName).Warn("API spec response is not an OpenAPI document")
+		if err := validateSpec(body, schemas); err != nil {
+			logrus.WithField("frontend", entry.FrontendName).Warn("API spec response failed versioned schema validation")
 			continue
 		}
 		docs[entry.FrontendName] = append(docs[entry.FrontendName], service.ApiDocEntry{
@@ -106,14 +177,35 @@ func fetchURL(client *http.Client, address string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := validateOrigin(req.URL); err != nil {
+		return nil, err
+	}
+	// Copy the caller's client so all redirect hops obey the same policy without
+	// mutating shared client state or bypassing its existing redirect callback.
+	checkedClient := *client
+	checkedClient.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if err := validateOrigin(req.URL); err != nil {
+			return err
+		}
+		if client.CheckRedirect != nil {
+			if err := client.CheckRedirect(req, via); err != nil {
+				return err
+			}
+			return validateOrigin(req.URL)
+		}
+		if len(via) >= 10 {
+			return errors.New("stopped after 10 redirects")
+		}
+		return nil
+	}
 	req.Header.Set("Accept", "application/json")
-	res, err := client.Do(req)
+	res, err := checkedClient.Do(req)
 	if err != nil {
 		return nil, err
 	}
 	defer res.Body.Close()
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
-		return nil, fmt.Errorf("HTTP %d", res.StatusCode)
+		return nil, &httpStatusError{status: res.StatusCode}
 	}
 	body, err := io.ReadAll(io.LimitReader(res.Body, maxBodySize+1))
 	if err != nil {
@@ -123,4 +215,11 @@ func fetchURL(client *http.Client, address string) ([]byte, error) {
 		return nil, fmt.Errorf("response exceeds %d bytes", maxBodySize)
 	}
 	return body, nil
+}
+
+func validateOrigin(u *url.URL) error {
+	if u.Scheme != "https" || u.User != nil || (u.Host != "console.redhat.com" && u.Host != "console.redhat.com:443") {
+		return errors.New("URL origin is not approved")
+	}
+	return nil
 }

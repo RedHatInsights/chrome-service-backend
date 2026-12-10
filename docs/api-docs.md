@@ -9,6 +9,15 @@ requests and refreshes with no successful downloads leave it unchanged. A partia
 refresh publishes the successfully downloaded specs; individual failures are
 logged. Before the first successful refresh, `/api-docs` returns `{}`.
 
+Only `https://console.redhat.com` (including port 443) is approved for the
+index, specs, and every redirect hop. Specs must pass the bundled OpenAPI
+Initiative schema for their declared Swagger 2.0 or OpenAPI 3.0, 3.1, or 3.2
+version. The 3.1/3.2 schemas validate document structure but do not validate
+embedded Schema Objects or resolve document references. Unsupported versions and
+invalid documents are skipped. Download failures include `http_status` when a
+response has a non-2xx status; validate stage job logs for rejected production
+documents and stale registrations before rollout.
+
 The job uses Clowder's existing database configuration, not a shared filesystem
 or a new storage service. On rollout, remove the former standalone
 `chrome-fetch-specs` CronJob; Clowder creates the replacement job. Verify that

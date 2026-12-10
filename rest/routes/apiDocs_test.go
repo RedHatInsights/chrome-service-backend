@@ -14,7 +14,7 @@ import (
 )
 
 func TestGetApiDocs(t *testing.T) {
-	require.NoError(t, database.DB.Where("id = ?", 1).Delete(&models.ApiDocs{}).Error)
+	require.NoError(t, database.DB.Unscoped().Where("id = ?", 1).Delete(&models.ApiDocs{}).Error)
 	request := func(path string) *httptest.ResponseRecorder {
 		r := httptest.NewRequest(http.MethodGet, path, nil)
 		w := httptest.NewRecorder()
@@ -26,7 +26,9 @@ func TestGetApiDocs(t *testing.T) {
 		"foo": {{URL: "/v1", BundleLabels: []string{"a"}, Spec: json.RawMessage(`{"openapi":"3"}`)}, {URL: "/v2", BundleLabels: []string{"b"}, Spec: json.RawMessage(`{"openapi":"3.1"}`)}},
 		"bar": {{URL: "/bar", BundleLabels: []string{"b"}, Spec: json.RawMessage(`{}`)}},
 	}
-	require.NoError(t, service.PublishApiDocs(database.DB, docs))
+	refreshID, err := service.StartApiDocsRefresh(database.DB)
+	require.NoError(t, err)
+	require.NoError(t, service.PublishApiDocs(database.DB, docs, refreshID))
 	response := request("/api-docs")
 	assert.Equal(t, http.StatusOK, response.Code)
 	assert.Equal(t, "application/json", response.Header().Get("Content-Type"))
@@ -37,5 +39,5 @@ func TestGetApiDocs(t *testing.T) {
 
 	require.NoError(t, database.DB.Model(&models.ApiDocs{}).Where("id = ?", 1).Update("content", "invalid").Error)
 	assert.Equal(t, http.StatusInternalServerError, request("/api-docs").Code)
-	require.NoError(t, database.DB.Where("id = ?", 1).Delete(&models.ApiDocs{}).Error)
+	require.NoError(t, database.DB.Unscoped().Where("id = ?", 1).Delete(&models.ApiDocs{}).Error)
 }

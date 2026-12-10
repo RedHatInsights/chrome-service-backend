@@ -91,6 +91,8 @@ const (
 	envHTTPTimeout = "FETCH_SPECS_TIMEOUT"
 	defaultTimeout = 60 * time.Second
 	maxBodySize    = 32 << 20
+	maxIndexSize   = 1 << 20
+	maxSpecsSize   = 4 << 20
 )
 
 type apiSpecInput struct {
@@ -110,11 +112,15 @@ func main() {
 }
 
 func refresh(db *gorm.DB, client *http.Client, source string) error {
+	refreshID, err := service.StartApiDocsRefresh(db)
+	if err != nil {
+		return fmt.Errorf("start API docs refresh: %w", err)
+	}
 	schemas, err := compileSpecSchemas()
 	if err != nil {
 		return fmt.Errorf("initialize API spec validation: %w", err)
 	}
-	body, err := fetchURL(client, source)
+	body, err := fetchURLLimit(client, source, maxIndexSize)
 	if err != nil {
 		return fmt.Errorf("fetch API docs index: %w", err)
 	}
@@ -127,6 +133,7 @@ func refresh(db *gorm.DB, client *http.Client, source string) error {
 		return fmt.Errorf("parse index URL: %w", err)
 	}
 	docs := make(service.ApiDocs)
+	totalSize := 0
 	for _, entry := range entries {
 		if entry.URL == "" || entry.FrontendName == "" {
 			logrus.Warn("skipping API docs index entry missing URL or frontend name")
@@ -138,8 +145,12 @@ func refresh(db *gorm.DB, client *http.Client, source string) error {
 			continue
 		}
 		resolved := base.ResolveReference(ref)
-		body, err := fetchURL(client, resolved.String())
+		body, err := fetchURLLimit(client, resolved.String(), maxSpecsSize-totalSize)
 		if err != nil {
+			var sizeErr *bodySizeError
+			if errors.As(err, &sizeErr) {
+				return fmt.Errorf("API docs aggregate exceeds %d bytes: %w", maxSpecsSize, err)
+			}
 			fields := logrus.Fields{"frontend": entry.FrontendName, "error_type": fmt.Sprintf("%T", err)}
 			var statusErr *httpStatusError
 			if errors.As(err, &statusErr) {
@@ -152,6 +163,7 @@ func refresh(db *gorm.DB, client *http.Client, source string) error {
 			logrus.WithField("frontend", entry.FrontendName).Warn("API spec response failed versioned schema validation")
 			continue
 		}
+		totalSize += len(body)
 		docs[entry.FrontendName] = append(docs[entry.FrontendName], service.ApiDocEntry{
 			URL: entry.URL, BundleLabels: entry.BundleLabels, Spec: json.RawMessage(body),
 		})
@@ -159,7 +171,7 @@ func refresh(db *gorm.DB, client *http.Client, source string) error {
 	if len(docs) == 0 {
 		return fmt.Errorf("no API specs downloaded successfully")
 	}
-	if err := service.PublishApiDocs(db, docs); err != nil {
+	if err := service.PublishApiDocs(db, docs, refreshID); err != nil {
 		return fmt.Errorf("publish API docs: %w", err)
 	}
 	return nil
@@ -173,6 +185,14 @@ func getHTTPTimeout() time.Duration {
 }
 
 func fetchURL(client *http.Client, address string) ([]byte, error) {
+	return fetchURLLimit(client, address, maxBodySize)
+}
+
+type bodySizeError struct{ limit int }
+
+func (e *bodySizeError) Error() string { return fmt.Sprintf("response exceeds %d bytes", e.limit) }
+
+func fetchURLLimit(client *http.Client, address string, limit int) ([]byte, error) {
 	req, err := http.NewRequest(http.MethodGet, address, nil)
 	if err != nil {
 		return nil, err
@@ -207,12 +227,12 @@ func fetchURL(client *http.Client, address string) ([]byte, error) {
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
 		return nil, &httpStatusError{status: res.StatusCode}
 	}
-	body, err := io.ReadAll(io.LimitReader(res.Body, maxBodySize+1))
+	body, err := io.ReadAll(io.LimitReader(res.Body, int64(limit)+1))
 	if err != nil {
 		return nil, err
 	}
-	if len(body) > maxBodySize {
-		return nil, fmt.Errorf("response exceeds %d bytes", maxBodySize)
+	if len(body) > limit {
+		return nil, &bodySizeError{limit: limit}
 	}
 	return body, nil
 }

@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -105,6 +106,87 @@ func TestRefresh(t *testing.T) {
 	assert.True(t, json.Valid(updated["new"][0].Spec))
 }
 
+func TestRefreshAggregateLimitRetainsSnapshot(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "limit.db")), &gorm.Config{})
+	require.NoError(t, err)
+	require.NoError(t, db.AutoMigrate(&models.ApiDocs{}))
+	id, err := service.StartApiDocsRefresh(db)
+	require.NoError(t, err)
+	old := service.ApiDocs{"old": {{URL: "/old", Spec: json.RawMessage(`{}`)}}}
+	require.NoError(t, service.PublishApiDocs(db, old, id))
+	large := `{"openapi":"3.0.0","info":{"title":"` + strings.Repeat("x", maxSpecsSize/2) + `","version":"1"},"paths":{}}`
+	client := handlerClient(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/index" {
+			_, _ = io.WriteString(w, `[{"frontendName":"a","url":"/one"},{"frontendName":"b","url":"/two"}]`)
+			return
+		}
+		_, _ = io.WriteString(w, large)
+	}))
+	err = refresh(db, client, testIndexURL)
+	require.ErrorContains(t, err, "aggregate exceeds")
+	got, err := service.LoadApiDocs(db)
+	require.NoError(t, err)
+	assert.Equal(t, old, got)
+	oversizedIndex := handlerClient(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, strings.Repeat(" ", maxIndexSize+1))
+	}))
+	assert.ErrorContains(t, refresh(db, oversizedIndex, testIndexURL), "response exceeds")
+	got, err = service.LoadApiDocs(db)
+	require.NoError(t, err)
+	assert.Equal(t, old, got)
+}
+
+func TestFetchURLLimit(t *testing.T) {
+	client := handlerClient(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, "12345")
+	}))
+	for _, tc := range []struct {
+		limit int
+		ok    bool
+	}{{5, true}, {4, false}, {0, false}} {
+		body, err := fetchURLLimit(client, "https://console.redhat.com/spec", tc.limit)
+		if tc.ok {
+			require.NoError(t, err)
+			assert.Equal(t, "12345", string(body))
+		} else {
+			var sizeErr *bodySizeError
+			assert.ErrorAs(t, err, &sizeErr)
+		}
+	}
+}
+
+func TestRefreshOverlappingJobs(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "overlap.db")), &gorm.Config{})
+	require.NoError(t, err)
+	require.NoError(t, db.AutoMigrate(&models.ApiDocs{}))
+	started := make(chan struct{})
+	release := make(chan struct{})
+	client := handlerClient(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/old-index":
+			close(started)
+			<-release
+			_, _ = io.WriteString(w, `[{"frontendName":"old","url":"/spec"}]`)
+		case "/new-index":
+			_, _ = io.WriteString(w, `[{"frontendName":"new","url":"/spec"}]`)
+		default:
+			_, _ = io.WriteString(w, `{"openapi":"3.0.0","info":{"title":"Test","version":"1"},"paths":{}}`)
+		}
+	}))
+	done := make(chan error, 1)
+	go func() { done <- refresh(db, client, "https://console.redhat.com/old-index") }()
+	<-started
+	newErr := refresh(db, client, "https://console.redhat.com/new-index")
+	close(release)
+	oldErr := <-done
+	require.NoError(t, newErr)
+	assert.ErrorIs(t, oldErr, service.ErrStaleApiDocsRefresh)
+	docs, err := service.LoadApiDocs(db)
+	require.NoError(t, err)
+	assert.Contains(t, docs, "new")
+	assert.NotContains(t, docs, "old")
+}
+
 func TestValidateSpec(t *testing.T) {
 	schemas, err := compileSpecSchemas()
 	require.NoError(t, err)
@@ -181,6 +263,7 @@ func TestHTTPStatusLogging(t *testing.T) {
 	t.Cleanup(func() { logrus.SetOutput(old) })
 	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "status.db")), &gorm.Config{})
 	require.NoError(t, err)
+	require.NoError(t, db.AutoMigrate(&models.ApiDocs{}))
 	client := handlerClient(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/index" {
 			_, _ = io.WriteString(w, `[{"frontendName":"foo","url":"/missing"},{"frontendName":"bar","url":"/unavailable"}]`)

@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/RedHatInsights/chrome-service-backend/rest/database"
 	"github.com/RedHatInsights/chrome-service-backend/rest/service"
@@ -61,6 +62,9 @@ func compileSpecSchemas() (map[string]*jsonschema.Schema, error) {
 }
 
 func validateSpec(body []byte, schemas map[string]*jsonschema.Schema) error {
+	if !utf8.Valid(body) {
+		return errors.New("document is not valid UTF-8")
+	}
 	doc, err := jsonschema.UnmarshalJSON(bytes.NewReader(body))
 	if err != nil {
 		return err
@@ -105,10 +109,22 @@ func main() {
 	if err := database.Init(); err != nil {
 		logrus.WithField("error_type", fmt.Sprintf("%T", err)).Fatal("API docs database initialization failed")
 	}
-	if err := refresh(database.DB, &http.Client{Timeout: getHTTPTimeout()}, indexURL); err != nil {
+	if err := runRefresh(database.DB, &http.Client{Timeout: getHTTPTimeout()}, indexURL); err != nil {
 		logrus.WithError(err).Fatal("API docs refresh failed; previous snapshot retained")
 	}
+}
+
+func runRefresh(db *gorm.DB, client *http.Client, source string) error {
+	err := refresh(db, client, source)
+	if errors.Is(err, service.ErrStaleApiDocsRefresh) {
+		logrus.Info("API docs refresh superseded; snapshot retained")
+		return nil
+	}
+	if err != nil {
+		return err
+	}
 	logrus.Info("API docs refresh published")
+	return nil
 }
 
 func refresh(db *gorm.DB, client *http.Client, source string) error {
@@ -120,21 +136,22 @@ func refresh(db *gorm.DB, client *http.Client, source string) error {
 	if err != nil {
 		return fmt.Errorf("initialize API spec validation: %w", err)
 	}
-	body, err := fetchURLLimit(client, source, maxIndexSize)
+	body, base, err := fetchURLLimitWithFinalURL(client, source, maxIndexSize)
 	if err != nil {
 		return fmt.Errorf("fetch API docs index: %w", err)
 	}
-	var entries []apiSpecInput
+	var entries []json.RawMessage
 	if err := json.Unmarshal(body, &entries); err != nil {
 		return fmt.Errorf("parse API docs index: %w", err)
 	}
-	base, err := url.Parse(source)
-	if err != nil {
-		return fmt.Errorf("parse index URL: %w", err)
-	}
 	docs := make(service.ApiDocs)
 	totalSize := 0
-	for _, entry := range entries {
+	for _, raw := range entries {
+		var entry apiSpecInput
+		if err := json.Unmarshal(raw, &entry); err != nil {
+			logrus.Warn("skipping malformed API docs index entry")
+			continue
+		}
 		if entry.URL == "" || entry.FrontendName == "" {
 			logrus.Warn("skipping API docs index entry missing URL or frontend name")
 			continue
@@ -193,12 +210,17 @@ type bodySizeError struct{ limit int }
 func (e *bodySizeError) Error() string { return fmt.Sprintf("response exceeds %d bytes", e.limit) }
 
 func fetchURLLimit(client *http.Client, address string, limit int) ([]byte, error) {
+	body, _, err := fetchURLLimitWithFinalURL(client, address, limit)
+	return body, err
+}
+
+func fetchURLLimitWithFinalURL(client *http.Client, address string, limit int) ([]byte, *url.URL, error) {
 	req, err := http.NewRequest(http.MethodGet, address, nil)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err := validateOrigin(req.URL); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	// Copy the caller's client so all redirect hops obey the same policy without
 	// mutating shared client state or bypassing its existing redirect callback.
@@ -221,20 +243,20 @@ func fetchURLLimit(client *http.Client, address string, limit int) ([]byte, erro
 	req.Header.Set("Accept", "application/json")
 	res, err := checkedClient.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer res.Body.Close()
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
-		return nil, &httpStatusError{status: res.StatusCode}
+		return nil, nil, &httpStatusError{status: res.StatusCode}
 	}
 	body, err := io.ReadAll(io.LimitReader(res.Body, int64(limit)+1))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if len(body) > limit {
-		return nil, &bodySizeError{limit: limit}
+		return nil, nil, &bodySizeError{limit: limit}
 	}
-	return body, nil
+	return body, res.Request.URL, nil
 }
 
 func validateOrigin(u *url.URL) error {

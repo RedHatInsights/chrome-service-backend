@@ -38,6 +38,10 @@ func TestGetApiDocs(t *testing.T) {
 	assert.JSONEq(t, `{}`, request("/api-docs?bundle=missing").Body.String())
 
 	require.NoError(t, database.DB.Model(&models.ApiDocs{}).Where("id = ?", 1).Update("content", "invalid").Error)
-	assert.Equal(t, http.StatusInternalServerError, request("/api-docs").Code)
+	assert.Equal(t, "invalid", request("/api-docs").Body.String())
+	assert.Equal(t, http.StatusInternalServerError, request("/api-docs?bundle=a").Code)
+	raw := ` { "foo" : [] } `
+	require.NoError(t, database.DB.Model(&models.ApiDocs{}).Where("id = ?", 1).Update("content", raw).Error)
+	assert.Equal(t, raw, request("/api-docs").Body.String())
 	require.NoError(t, database.DB.Unscoped().Where("id = ?", 1).Delete(&models.ApiDocs{}).Error)
 }

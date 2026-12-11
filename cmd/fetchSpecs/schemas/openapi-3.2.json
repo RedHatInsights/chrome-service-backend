@@ -1169,7 +1169,7 @@
           "type": "string"
         },
         "parameters": {
-          "$ref": "#/$defs/map-of-strings"
+          "type": "object"
         },
         "requestBody": true,
         "description": {

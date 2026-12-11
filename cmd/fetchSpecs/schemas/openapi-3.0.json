@@ -360,8 +360,7 @@
           "default": 0
         },
         "pattern": {
-          "type": "string",
-          "format": "regex"
+          "type": "string"
         },
         "maxItems": {
           "type": "integer",

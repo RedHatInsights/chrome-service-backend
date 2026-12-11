@@ -30,7 +30,9 @@ func handlerClient(handler http.Handler) *http.Client {
 	return &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		response := httptest.NewRecorder()
 		handler.ServeHTTP(response, r)
-		return response.Result(), nil
+		result := response.Result()
+		result.Request = r
+		return result, nil
 	})}
 }
 
@@ -86,6 +88,7 @@ func TestRefresh(t *testing.T) {
 		{"incomplete spec", http.StatusOK, `[{"frontendName":"foo","url":"/incomplete"}]`},
 		{"unapproved origin", http.StatusOK, `[{"frontendName":"foo","url":"http://localhost/"}]`},
 		{"unapproved redirect", http.StatusOK, `[{"frontendName":"foo","url":"/redirect"}]`},
+		{"malformed entries only", http.StatusOK, `[{"frontendName":"foo","url":"/v1","bundleLabels":"bad"}]`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			indexStatus, index = tc.status, tc.body
@@ -104,6 +107,50 @@ func TestRefresh(t *testing.T) {
 	assert.NotContains(t, updated, "foo")
 	assert.Len(t, updated["new"], 1)
 	assert.True(t, json.Valid(updated["new"][0].Spec))
+}
+
+func TestRefreshSkipsMalformedEntriesAndInvalidUTF8(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "partial.db")), &gorm.Config{})
+	require.NoError(t, err)
+	require.NoError(t, db.AutoMigrate(&models.ApiDocs{}))
+	client := handlerClient(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/index":
+			_, _ = io.WriteString(w, `[{"frontendName":"bad-index","url":"/valid","bundleLabels":"bad"},{"frontendName":"bad-utf8","url":"/invalid-utf8"},{"frontendName":"good","url":"/valid"}]`)
+		case "/invalid-utf8":
+			_, _ = io.WriteString(w, `{"openapi":"3.0.0","info":{"title":"`+string([]byte{0xff})+`","version":"1"},"paths":{}}`)
+		default:
+			_, _ = io.WriteString(w, `{"openapi":"3.0.0","info":{"title":"Test","version":"1"},"paths":{}}`)
+		}
+	}))
+	require.NoError(t, refresh(db, client, testIndexURL))
+	docs, err := service.LoadApiDocs(db)
+	require.NoError(t, err)
+	assert.Len(t, docs, 1)
+	assert.Contains(t, docs, "good")
+}
+
+func TestRefreshResolvesRelativeURLAfterRedirect(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "redirect.db")), &gorm.Config{})
+	require.NoError(t, err)
+	require.NoError(t, db.AutoMigrate(&models.ApiDocs{}))
+	client := handlerClient(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/old/index":
+			http.Redirect(w, r, "/new/index", http.StatusFound)
+		case "/new/index":
+			_, _ = io.WriteString(w, `[{"frontendName":"good","url":"spec.json"}]`)
+		case "/new/spec.json":
+			_, _ = io.WriteString(w, `{"openapi":"3.0.0","info":{"title":"Test","version":"1"},"paths":{}}`)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	require.NoError(t, refresh(db, client, "https://console.redhat.com/old/index"))
+	docs, err := service.LoadApiDocs(db)
+	require.NoError(t, err)
+	require.Len(t, docs["good"], 1)
+	assert.Equal(t, "spec.json", docs["good"][0].URL)
 }
 
 func TestRefreshAggregateLimitRetainsSnapshot(t *testing.T) {
@@ -174,17 +221,27 @@ func TestRefreshOverlappingJobs(t *testing.T) {
 		}
 	}))
 	done := make(chan error, 1)
-	go func() { done <- refresh(db, client, "https://console.redhat.com/old-index") }()
+	go func() { done <- runRefresh(db, client, "https://console.redhat.com/old-index") }()
 	<-started
 	newErr := refresh(db, client, "https://console.redhat.com/new-index")
 	close(release)
 	oldErr := <-done
 	require.NoError(t, newErr)
-	assert.ErrorIs(t, oldErr, service.ErrStaleApiDocsRefresh)
+	assert.NoError(t, oldErr)
 	docs, err := service.LoadApiDocs(db)
 	require.NoError(t, err)
 	assert.Contains(t, docs, "new")
 	assert.NotContains(t, docs, "old")
+}
+
+func TestRunRefreshFailure(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "failure.db")), &gorm.Config{})
+	require.NoError(t, err)
+	require.NoError(t, db.AutoMigrate(&models.ApiDocs{}))
+	client := handlerClient(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	assert.Error(t, runRefresh(db, client, testIndexURL))
 }
 
 func TestValidateSpec(t *testing.T) {
@@ -206,6 +263,12 @@ func TestValidateSpec(t *testing.T) {
 		{"unknown version", `{"openapi":"4.0.0","info":{"title":"Test","version":"1"},"paths":{}}`, false},
 		{"non-string swagger", `{"swagger":{},"openapi":"3.0.0"}`, false},
 		{"invalid json", `{`, false},
+		{"openapi 3.0 ECMA pattern", `{"openapi":"3.0.0","info":{"title":"T","version":"1"},"paths":{},"components":{"schemas":{"T":{"type":"string","pattern":"^(?!foo)"}}}}`, true},
+		{"openapi 3.0 non-string pattern", `{"openapi":"3.0.0","info":{"title":"T","version":"1"},"paths":{},"components":{"schemas":{"T":{"type":"string","pattern":5}}}}`, false},
+		{"openapi 3.1 link literals", `{"openapi":"3.1.0","info":{"title":"T","version":"1"},"components":{"links":{"test":{"operationId":"x","parameters":{"id":5,"value":"$request.path.id"}}}}}`, true},
+		{"openapi 3.2 link literals", `{"openapi":"3.2.0","info":{"title":"T","version":"1"},"components":{"links":{"test":{"operationId":"x","parameters":{"id":5,"value":"$request.path.id"}}}}}`, true},
+		{"openapi 3.1 invalid scope description", `{"openapi":"3.1.0","info":{"title":"T","version":"1"},"components":{"securitySchemes":{"oauth":{"type":"oauth2","flows":{"clientCredentials":{"tokenUrl":"https://example.com","scopes":{"test":5}}}}}}}`, false},
+		{"openapi 3.2 invalid scope description", `{"openapi":"3.2.0","info":{"title":"T","version":"1"},"components":{"securitySchemes":{"oauth":{"type":"oauth2","flows":{"clientCredentials":{"tokenUrl":"https://example.com","scopes":{"test":5}}}}}}}`, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			err := validateSpec([]byte(tc.body), schemas)

@@ -63,16 +63,24 @@ func PublishApiDocs(db *gorm.DB, docs ApiDocs, refreshID uint64) error {
 	return nil
 }
 
-func LoadApiDocs(db *gorm.DB) (ApiDocs, error) {
+func LoadApiDocsJSON(db *gorm.DB) (string, error) {
 	var row models.ApiDocs
 	if err := db.First(&row, 1).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return ApiDocs{}, nil
+			return "{}", nil
 		}
+		return "", err
+	}
+	return row.Content, nil
+}
+
+func LoadApiDocs(db *gorm.DB) (ApiDocs, error) {
+	content, err := LoadApiDocsJSON(db)
+	if err != nil {
 		return nil, err
 	}
 	var docs ApiDocs
-	if err := json.Unmarshal([]byte(row.Content), &docs); err != nil {
+	if err := json.Unmarshal([]byte(content), &docs); err != nil {
 		return nil, fmt.Errorf("parse API docs: %w", err)
 	}
 	return docs, nil

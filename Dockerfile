@@ -70,6 +70,7 @@ COPY --from=builder /workspace/chrome-service-backend /app/chrome-service-backen
 COPY --from=builder /workspace/chrome-migrate /usr/bin/
 COPY --from=builder /workspace/chrome-search-index /usr/bin/
 COPY --from=builder /workspace/chrome-fetch-specs /usr/bin/
+COPY --from=builder /workspace/cmd/fetchSpecs/schemas/LICENSE /usr/share/licenses/chrome-fetch-specs/openapi-schema-LICENSE
 # Copy chrome static JSON assets to server binary entry point
 COPY --from=builder /workspace/static /static
 # Copy the OpenAPI specification to the server binary entry point

@@ -61,7 +61,7 @@ func Init() error {
 	postgresDB.SetMaxOpenConns(150)
 	postgresDB.SetConnMaxLifetime(time.Minute * 1)
 
-	for _, model := range []any{&models.UserIdentity{}, &models.FavoritePage{}, &models.SelfReport{}} {
+	for _, model := range []any{&models.UserIdentity{}, &models.FavoritePage{}, &models.SelfReport{}, &models.ApiDocs{}} {
 		if err := ensureTable(DB.Migrator(), model); err != nil {
 			return &InitError{Stage: "schema", Err: err}
 		}

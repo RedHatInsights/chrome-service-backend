@@ -27,6 +27,7 @@ import (
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/go-chi/cors"
 	"github.com/joho/godotenv"
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"github.com/sirupsen/logrus"
 	"runtime/debug"
@@ -107,7 +108,7 @@ func run(cfg *config.ChromeServiceConfig) (result error) {
 	util.CreateChromeConfiguration()
 	service.LoadBaseLayout()
 	featureflags.Init(cfg)
-	router := newRouter(cfg)
+	router := newRouter(cfg, prometheus.DefaultRegisterer)
 	metricsRouter := chi.NewRouter()
 
 	// We might want to set up some event listeners at some point, but the pod will
@@ -200,11 +201,12 @@ func run(cfg *config.ChromeServiceConfig) (result error) {
 	return nil
 }
 
-func newRouter(cfg *config.ChromeServiceConfig) chi.Router {
+func newRouter(cfg *config.ChromeServiceConfig, registerer prometheus.Registerer) chi.Router {
 	router := chi.NewRouter()
 	router.Use(middleware.RequestID)
 	router.Use(logger.InjectLogger)
 	router.Use(middleware.RequestLogger(logger.NewLogger(cfg, logrus.StandardLogger())))
+	router.Use(m.InstrumentAPIRequests(router, registerer))
 	router.Use(logger.Recoverer)
 	router.Use(middleware.URLFormat)
 

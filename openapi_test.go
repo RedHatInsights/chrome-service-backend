@@ -8,11 +8,12 @@ import (
 
 	"github.com/RedHatInsights/chrome-service-backend/config"
 	"github.com/go-chi/chi/v5"
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/assert"
 )
 
 func setupOpenAPIRouter() chi.Router {
-	return newRouter(config.Get())
+	return newRouter(config.Get(), prometheus.NewRegistry())
 }
 
 func TestOpenAPIRoute(t *testing.T) {

@@ -6,32 +6,58 @@ import (
 	"github.com/RedHatInsights/chrome-service-backend/rest/database"
 	"github.com/RedHatInsights/chrome-service-backend/rest/models"
 	"github.com/RedHatInsights/chrome-service-backend/rest/util"
-	"github.com/stretchr/testify/require"
+	"github.com/stretchr/testify/assert"
 )
 
 func TestAddVisitedBundleReadAfterWrite(t *testing.T) {
-	previousCache := util.UsersCache
-	util.InitUserIdentitiesCache()
-	t.Cleanup(func() { util.UsersCache = previousCache })
-	user, err := CreateIdentity(t.Name(), false)
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, database.DB.Unscoped().Delete(&user).Error) })
-	before, err := GetVisitedBundles(user)
-	require.NoError(t, err)
-	require.NotContains(t, before, "insights")
+	t.Run("Should evict the cached identity and persist the visited bundle", func(t *testing.T) {
+		previousCache := util.UsersCache
+		util.InitUserIdentitiesCache()
+		t.Cleanup(func() { util.UsersCache = previousCache })
 
-	_, err = AddVisitedBundle(user, "insights")
-	require.NoError(t, err)
+		user, err := CreateIdentity(t.Name(), false)
+		if !assert.NoError(t, err) {
+			return
+		}
+		t.Cleanup(func() { assert.NoError(t, database.DB.Unscoped().Delete(&user).Error) })
+		before, err := GetVisitedBundles(user)
+		if !assert.NoError(t, err) || !assert.NotContains(t, before, "insights") {
+			return
+		}
 
-	var persisted models.UserIdentity
-	require.NoError(t, database.DB.First(&persisted, user.ID).Error)
-	persistedBundles, err := GetVisitedBundles(persisted)
-	require.NoError(t, err)
-	require.True(t, persistedBundles["insights"], "the write should persist the visited bundle")
+		// Inspect the backing entry without Get, which removes expired entries.
+		cache := util.UsersCache
+		hasCacheEntry := func() bool {
+			cache.Lock()
+			defer cache.Unlock()
+			_, exists := cache.Identities[user.AccountId]
+			return exists
+		}
+		if !assert.True(t, hasCacheEntry(), "the initial identity read should populate the cache") {
+			return
+		}
+		_, err = AddVisitedBundle(user, "insights")
+		if !assert.NoError(t, err) {
+			return
+		}
+		assert.False(t, hasCacheEntry(), "the write should evict the cached identity")
 
-	got, err := CreateIdentity(user.AccountId, false)
-	require.NoError(t, err)
-	bundles, err := GetVisitedBundles(got)
-	require.NoError(t, err)
-	require.True(t, bundles["insights"], "the next identity read should see the visited bundle without bypassing the cache")
+		var persisted models.UserIdentity
+		if !assert.NoError(t, database.DB.First(&persisted, user.ID).Error) {
+			return
+		}
+		persistedBundles, err := GetVisitedBundles(persisted)
+		if assert.NoError(t, err) {
+			assert.True(t, persistedBundles["insights"], "the write should persist the visited bundle")
+		}
+
+		got, err := CreateIdentity(user.AccountId, false)
+		if !assert.NoError(t, err) {
+			return
+		}
+		bundles, err := GetVisitedBundles(got)
+		if assert.NoError(t, err) {
+			assert.True(t, bundles["insights"], "the next identity read should see the visited bundle without bypassing the cache")
+		}
+	})
 }

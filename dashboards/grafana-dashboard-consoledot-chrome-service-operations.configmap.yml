@@ -47,6 +47,15 @@ data:
       "templating": {
         "list": [
           {
+            "name": "environment",
+            "label": "Environment",
+            "type": "custom",
+            "query": "Production : prod, Stage : stage",
+            "multi": false,
+            "includeAll": false,
+            "current": {"text": "Production", "value": "prod", "selected": true}
+          },
+          {
             "name": "datasource",
             "label": "Cluster datasource",
             "type": "datasource",
@@ -62,9 +71,9 @@ data:
             "label": "Backend route",
             "type": "query",
             "datasource": {"type": "prometheus", "uid": "${datasource}"},
-            "definition": "label_values(chrome_service_http_request_duration_seconds_count{namespace=~\"chrome-service-(prod|stage)\",route=~\"/api/chrome-service/v1(/.*)?\"}, route)",
+            "definition": "label_values(chrome_service_http_request_duration_seconds_count{namespace=\"chrome-service-${environment:raw}\",route=~\"/api/chrome-service/v1(/.*)?\"}, route)",
             "query": {
-              "query": "label_values(chrome_service_http_request_duration_seconds_count{namespace=~\"chrome-service-(prod|stage)\",route=~\"/api/chrome-service/v1(/.*)?\"}, route)",
+              "query": "label_values(chrome_service_http_request_duration_seconds_count{namespace=\"chrome-service-${environment:raw}\",route=~\"/api/chrome-service/v1(/.*)?\"}, route)",
               "refId": "PrometheusVariableQueryEditor-VariableQuery"
             },
             "refresh": 2,
@@ -97,7 +106,7 @@ data:
               "datasource": {"type": "prometheus", "uid": "${datasource}"},
               "refId": "A",
               "editorMode": "code",
-              "expr": "max by (endpoint) (label_join((sum by (method, route) (increase(chrome_service_http_request_duration_seconds_count{namespace=~\"chrome-service-(prod|stage)\",route=~\"${route:regex}\"}[5m]))), \"endpoint\", \" \", \"method\", \"route\"))",
+              "expr": "max by (endpoint) (label_join((sum by (method, route) (increase(chrome_service_http_request_duration_seconds_count{namespace=\"chrome-service-${environment:raw}\",route=~\"${route:regex}\"}[5m]))), \"endpoint\", \" \", \"method\", \"route\"))",
               "legendFormat": "",
               "instant": true,
               "range": false,
@@ -107,7 +116,7 @@ data:
               "datasource": {"type": "prometheus", "uid": "${datasource}"},
               "refId": "B",
               "editorMode": "code",
-              "expr": "max by (endpoint) (label_join(((histogram_quantile(0.95, sum by (method, route, le) (rate(chrome_service_http_request_duration_seconds_bucket{namespace=~\"chrome-service-(prod|stage)\",route=~\"${route:regex}\"}[5m])))) and on (method, route) (sum by (method, route) (increase(chrome_service_http_request_duration_seconds_count{namespace=~\"chrome-service-(prod|stage)\",route=~\"${route:regex}\"}[5m])) > 0)), \"endpoint\", \" \", \"method\", \"route\"))",
+              "expr": "max by (endpoint) (label_join(((histogram_quantile(0.95, sum by (method, route, le) (rate(chrome_service_http_request_duration_seconds_bucket{namespace=\"chrome-service-${environment:raw}\",route=~\"${route:regex}\"}[5m])))) and on (method, route) (sum by (method, route) (increase(chrome_service_http_request_duration_seconds_count{namespace=\"chrome-service-${environment:raw}\",route=~\"${route:regex}\"}[5m])) > 0)), \"endpoint\", \" \", \"method\", \"route\"))",
               "legendFormat": "",
               "instant": true,
               "range": false,
@@ -117,7 +126,7 @@ data:
               "datasource": {"type": "prometheus", "uid": "${datasource}"},
               "refId": "C",
               "editorMode": "code",
-              "expr": "max by (endpoint) (label_join((((sum by (method, route) (increase(chrome_service_http_request_duration_seconds_count{namespace=~\"chrome-service-(prod|stage)\",route=~\"${route:regex}\",status_class=\"5xx\"}[5m]))) or (0 * sum by (method, route) (increase(chrome_service_http_request_duration_seconds_count{namespace=~\"chrome-service-(prod|stage)\",route=~\"${route:regex}\"}[5m])))) / (sum by (method, route) (increase(chrome_service_http_request_duration_seconds_count{namespace=~\"chrome-service-(prod|stage)\",route=~\"${route:regex}\"}[5m])) > 0)), \"endpoint\", \" \", \"method\", \"route\"))",
+              "expr": "max by (endpoint) (label_join((((sum by (method, route) (increase(chrome_service_http_request_duration_seconds_count{namespace=\"chrome-service-${environment:raw}\",route=~\"${route:regex}\",status_class=\"5xx\"}[5m]))) or (0 * sum by (method, route) (increase(chrome_service_http_request_duration_seconds_count{namespace=\"chrome-service-${environment:raw}\",route=~\"${route:regex}\"}[5m])))) / (sum by (method, route) (increase(chrome_service_http_request_duration_seconds_count{namespace=\"chrome-service-${environment:raw}\",route=~\"${route:regex}\"}[5m])) > 0)), \"endpoint\", \" \", \"method\", \"route\"))",
               "legendFormat": "",
               "instant": true,
               "range": false,
@@ -163,7 +172,7 @@ data:
           "id": 12,
           "type": "timeseries",
           "title": "Backend p95 by method and route",
-          "description": "Backend duration measured in Chrome Service, including identity middleware. No samples for endpoints not reached on this cluster.",
+          "description": "Backend duration measured in Chrome Service, including identity middleware. No samples for endpoints not reached in this environment.",
           "datasource": {"type": "prometheus", "uid": "${datasource}"},
           "gridPos": {"x": 0, "y": 11, "w": 12, "h": 8},
           "fieldConfig": {
@@ -179,7 +188,7 @@ data:
               "datasource": {"type": "prometheus", "uid": "${datasource}"},
               "refId": "A",
               "editorMode": "code",
-              "expr": "histogram_quantile(0.95, sum by (method, route, le) (rate(chrome_service_http_request_duration_seconds_bucket{namespace=~\"chrome-service-(prod|stage)\",route=~\"${route:regex}\"}[$__rate_interval])))",
+              "expr": "histogram_quantile(0.95, sum by (method, route, le) (rate(chrome_service_http_request_duration_seconds_bucket{namespace=\"chrome-service-${environment:raw}\",route=~\"${route:regex}\"}[$__rate_interval])))",
               "legendFormat": "{{method}} {{route}}",
               "instant": false,
               "range": true
@@ -206,7 +215,7 @@ data:
               "datasource": {"type": "prometheus", "uid": "${datasource}"},
               "refId": "A",
               "editorMode": "code",
-              "expr": "sum by (method, route) (rate(chrome_service_http_request_duration_seconds_count{namespace=~\"chrome-service-(prod|stage)\",route=~\"${route:regex}\"}[$__rate_interval]))",
+              "expr": "sum by (method, route) (rate(chrome_service_http_request_duration_seconds_count{namespace=\"chrome-service-${environment:raw}\",route=~\"${route:regex}\"}[$__rate_interval]))",
               "legendFormat": "{{method}} {{route}}",
               "instant": false,
               "range": true
@@ -217,7 +226,7 @@ data:
           "id": 14,
           "type": "timeseries",
           "title": "Observed method/route pairs",
-          "description": "Counts method/route pairs with underlying histogram samples, including idle routes. A blank panel means no route samples on this datasource, not zero traffic. Does not depend on the route picker.",
+          "description": "Counts method/route pairs with underlying histogram samples, including idle routes. A blank panel means no route samples for this environment on the selected datasource, not zero traffic. Does not depend on the route picker.",
           "datasource": {"type": "prometheus", "uid": "${datasource}"},
           "gridPos": {"x": 0, "y": 19, "w": 24, "h": 8},
           "fieldConfig": {
@@ -233,7 +242,7 @@ data:
               "datasource": {"type": "prometheus", "uid": "${datasource}"},
               "refId": "A",
               "editorMode": "code",
-              "expr": "count(count by (method, route) (present_over_time(chrome_service_http_request_duration_seconds_count{namespace=~\"chrome-service-(prod|stage)\",route=~\"/api/chrome-service/v1(/.*)?\"}[5m])))",
+              "expr": "count(count by (method, route) (present_over_time(chrome_service_http_request_duration_seconds_count{namespace=\"chrome-service-${environment:raw}\",route=~\"/api/chrome-service/v1(/.*)?\"}[5m])))",
               "legendFormat": "observed endpoints",
               "instant": false,
               "range": true
@@ -268,7 +277,7 @@ data:
               "datasource": {"type": "prometheus", "uid": "${datasource}"},
               "refId": "A",
               "editorMode": "code",
-              "expr": "histogram_quantile(0.5, sum by (le) (rate(chrome_service_http_request_duration_seconds_bucket{namespace=~\"chrome-service-(prod|stage)\",route=\"/api/chrome-service/v1/user\",method=\"GET\"}[$__rate_interval])))",
+              "expr": "histogram_quantile(0.5, sum by (le) (rate(chrome_service_http_request_duration_seconds_bucket{namespace=\"chrome-service-${environment:raw}\",route=\"/api/chrome-service/v1/user\",method=\"GET\"}[$__rate_interval])))",
               "legendFormat": "p50",
               "instant": false,
               "range": true
@@ -277,7 +286,7 @@ data:
               "datasource": {"type": "prometheus", "uid": "${datasource}"},
               "refId": "B",
               "editorMode": "code",
-              "expr": "histogram_quantile(0.95, sum by (le) (rate(chrome_service_http_request_duration_seconds_bucket{namespace=~\"chrome-service-(prod|stage)\",route=\"/api/chrome-service/v1/user\",method=\"GET\"}[$__rate_interval])))",
+              "expr": "histogram_quantile(0.95, sum by (le) (rate(chrome_service_http_request_duration_seconds_bucket{namespace=\"chrome-service-${environment:raw}\",route=\"/api/chrome-service/v1/user\",method=\"GET\"}[$__rate_interval])))",
               "legendFormat": "p95",
               "instant": false,
               "range": true
@@ -286,7 +295,7 @@ data:
               "datasource": {"type": "prometheus", "uid": "${datasource}"},
               "refId": "C",
               "editorMode": "code",
-              "expr": "histogram_quantile(0.99, sum by (le) (rate(chrome_service_http_request_duration_seconds_bucket{namespace=~\"chrome-service-(prod|stage)\",route=\"/api/chrome-service/v1/user\",method=\"GET\"}[$__rate_interval])))",
+              "expr": "histogram_quantile(0.99, sum by (le) (rate(chrome_service_http_request_duration_seconds_bucket{namespace=\"chrome-service-${environment:raw}\",route=\"/api/chrome-service/v1/user\",method=\"GET\"}[$__rate_interval])))",
               "legendFormat": "p99",
               "instant": false,
               "range": true
@@ -313,7 +322,7 @@ data:
               "datasource": {"type": "prometheus", "uid": "${datasource}"},
               "refId": "A",
               "editorMode": "code",
-              "expr": "sum by (status_class) (rate(chrome_service_http_request_duration_seconds_count{namespace=~\"chrome-service-(prod|stage)\",route=\"/api/chrome-service/v1/user\",method=\"GET\"}[$__rate_interval]))",
+              "expr": "sum by (status_class) (rate(chrome_service_http_request_duration_seconds_count{namespace=\"chrome-service-${environment:raw}\",route=\"/api/chrome-service/v1/user\",method=\"GET\"}[$__rate_interval]))",
               "legendFormat": "{{status_class}}",
               "instant": false,
               "range": true
@@ -340,7 +349,7 @@ data:
               "datasource": {"type": "prometheus", "uid": "${datasource}"},
               "refId": "A",
               "editorMode": "code",
-              "expr": "((sum(rate(chrome_service_http_request_duration_seconds_count{namespace=~\"chrome-service-(prod|stage)\",route=\"/api/chrome-service/v1/user\",method=\"GET\",status_class=\"5xx\"}[$__rate_interval]))) or (0 * sum(rate(chrome_service_http_request_duration_seconds_count{namespace=~\"chrome-service-(prod|stage)\",route=\"/api/chrome-service/v1/user\",method=\"GET\"}[$__rate_interval])))) / (sum(rate(chrome_service_http_request_duration_seconds_count{namespace=~\"chrome-service-(prod|stage)\",route=\"/api/chrome-service/v1/user\",method=\"GET\"}[$__rate_interval])) > 0)",
+              "expr": "((sum(rate(chrome_service_http_request_duration_seconds_count{namespace=\"chrome-service-${environment:raw}\",route=\"/api/chrome-service/v1/user\",method=\"GET\",status_class=\"5xx\"}[$__rate_interval]))) or (0 * sum(rate(chrome_service_http_request_duration_seconds_count{namespace=\"chrome-service-${environment:raw}\",route=\"/api/chrome-service/v1/user\",method=\"GET\"}[$__rate_interval])))) / (sum(rate(chrome_service_http_request_duration_seconds_count{namespace=\"chrome-service-${environment:raw}\",route=\"/api/chrome-service/v1/user\",method=\"GET\"}[$__rate_interval])) > 0)",
               "legendFormat": "5xx share",
               "instant": false,
               "range": true
@@ -367,7 +376,7 @@ data:
               "datasource": {"type": "prometheus", "uid": "${datasource}"},
               "refId": "A",
               "editorMode": "code",
-              "expr": "histogram_quantile(0.95, sum by (le) (rate(entitlements_api_duration_seconds_bucket{namespace=~\"entitlements-(prod|stage)\",path=\"/api/entitlements/v1/services\"}[$__rate_interval])))",
+              "expr": "histogram_quantile(0.95, sum by (le) (rate(entitlements_api_duration_seconds_bucket{namespace=\"entitlements-${environment:raw}\",path=\"/api/entitlements/v1/services\"}[$__rate_interval])))",
               "legendFormat": "Entitlements p95",
               "instant": false,
               "range": true
@@ -402,7 +411,7 @@ data:
               "datasource": {"type": "prometheus", "uid": "${datasource}"},
               "refId": "A",
               "editorMode": "code",
-              "expr": "histogram_quantile(0.5, sum by (le) (rate(api_3scale_gateway_api_time_bucket{exported_service=\"chrome-service\"}[$__rate_interval])))",
+              "expr": "histogram_quantile(0.5, sum by (le) (rate(api_3scale_gateway_api_time_bucket{exported_service=\"chrome-service\",namespace=\"3scale-${environment:raw}\"}[$__rate_interval])))",
               "legendFormat": "3scale p50",
               "instant": false,
               "range": true
@@ -411,7 +420,7 @@ data:
               "datasource": {"type": "prometheus", "uid": "${datasource}"},
               "refId": "B",
               "editorMode": "code",
-              "expr": "histogram_quantile(0.95, sum by (le) (rate(api_3scale_gateway_api_time_bucket{exported_service=\"chrome-service\"}[$__rate_interval])))",
+              "expr": "histogram_quantile(0.95, sum by (le) (rate(api_3scale_gateway_api_time_bucket{exported_service=\"chrome-service\",namespace=\"3scale-${environment:raw}\"}[$__rate_interval])))",
               "legendFormat": "3scale p95",
               "instant": false,
               "range": true
@@ -420,7 +429,7 @@ data:
               "datasource": {"type": "prometheus", "uid": "${datasource}"},
               "refId": "C",
               "editorMode": "code",
-              "expr": "histogram_quantile(0.99, sum by (le) (rate(api_3scale_gateway_api_time_bucket{exported_service=\"chrome-service\"}[$__rate_interval])))",
+              "expr": "histogram_quantile(0.99, sum by (le) (rate(api_3scale_gateway_api_time_bucket{exported_service=\"chrome-service\",namespace=\"3scale-${environment:raw}\"}[$__rate_interval])))",
               "legendFormat": "3scale p99",
               "instant": false,
               "range": true
@@ -429,7 +438,7 @@ data:
               "datasource": {"type": "prometheus", "uid": "${datasource}"},
               "refId": "D",
               "editorMode": "code",
-              "expr": "histogram_quantile(0.5, sum by (le) (rate(envoy_cluster_upstream_rq_time_bucket{cluster_name=~\"outbound[|]8000[|][|]chrome-service-api[.]chrome-service-(stage|prod)[.]svc[.]cluster[.]local\"}[$__rate_interval])))",
+              "expr": "histogram_quantile(0.5, sum by (le) (rate(envoy_cluster_upstream_rq_time_bucket{cluster_name=\"outbound|8000||chrome-service-api.chrome-service-${environment:raw}.svc.cluster.local\"}[$__rate_interval])))",
               "legendFormat": "Envoy p50",
               "instant": false,
               "range": true
@@ -438,7 +447,7 @@ data:
               "datasource": {"type": "prometheus", "uid": "${datasource}"},
               "refId": "E",
               "editorMode": "code",
-              "expr": "histogram_quantile(0.95, sum by (le) (rate(envoy_cluster_upstream_rq_time_bucket{cluster_name=~\"outbound[|]8000[|][|]chrome-service-api[.]chrome-service-(stage|prod)[.]svc[.]cluster[.]local\"}[$__rate_interval])))",
+              "expr": "histogram_quantile(0.95, sum by (le) (rate(envoy_cluster_upstream_rq_time_bucket{cluster_name=\"outbound|8000||chrome-service-api.chrome-service-${environment:raw}.svc.cluster.local\"}[$__rate_interval])))",
               "legendFormat": "Envoy p95",
               "instant": false,
               "range": true
@@ -447,7 +456,7 @@ data:
               "datasource": {"type": "prometheus", "uid": "${datasource}"},
               "refId": "F",
               "editorMode": "code",
-              "expr": "histogram_quantile(0.99, sum by (le) (rate(envoy_cluster_upstream_rq_time_bucket{cluster_name=~\"outbound[|]8000[|][|]chrome-service-api[.]chrome-service-(stage|prod)[.]svc[.]cluster[.]local\"}[$__rate_interval])))",
+              "expr": "histogram_quantile(0.99, sum by (le) (rate(envoy_cluster_upstream_rq_time_bucket{cluster_name=\"outbound|8000||chrome-service-api.chrome-service-${environment:raw}.svc.cluster.local\"}[$__rate_interval])))",
               "legendFormat": "Envoy p99",
               "instant": false,
               "range": true
@@ -458,7 +467,7 @@ data:
           "id": 32,
           "type": "timeseries",
           "title": "Gateway requests over 2 s per 5 minutes",
-          "description": "Rolling estimate from the gateway histogram at its 2-second boundary. Adjacent windows overlap.",
+          "description": "Rolling estimate above the exact 2000 ms bucket. No data means the bucket or totals are unavailable for one or more gateway sources. Adjacent windows overlap.",
           "datasource": {"type": "prometheus", "uid": "${datasource}"},
           "gridPos": {"x": 12, "y": 45, "w": 12, "h": 8},
           "fieldConfig": {
@@ -474,7 +483,7 @@ data:
               "datasource": {"type": "prometheus", "uid": "${datasource}"},
               "refId": "A",
               "editorMode": "code",
-              "expr": "clamp_min(sum(increase(api_3scale_gateway_api_time_bucket{exported_service=\"chrome-service\",le=\"+Inf\"}[5m])) - sum(increase(api_3scale_gateway_api_time_bucket{exported_service=\"chrome-service\",le=\"2000.0\"}[5m])), 0)",
+              "expr": "(clamp_min(sum(increase(api_3scale_gateway_api_time_bucket{exported_service=\"chrome-service\",namespace=\"3scale-${environment:raw}\",le=\"+Inf\"}[5m])) - sum(max without (le) (increase(api_3scale_gateway_api_time_bucket{exported_service=\"chrome-service\",namespace=\"3scale-${environment:raw}\",le=~\"2000([.]0+)?\"}[5m]))), 0) unless count(increase(api_3scale_gateway_api_time_bucket{exported_service=\"chrome-service\",namespace=\"3scale-${environment:raw}\",le=\"+Inf\"}[5m]) unless ignoring (le) increase(api_3scale_gateway_api_time_bucket{exported_service=\"chrome-service\",namespace=\"3scale-${environment:raw}\",le=~\"2000([.]0+)?\"}[5m])))",
               "legendFormat": "3scale",
               "instant": false,
               "range": true
@@ -483,7 +492,7 @@ data:
               "datasource": {"type": "prometheus", "uid": "${datasource}"},
               "refId": "B",
               "editorMode": "code",
-              "expr": "clamp_min(sum(increase(envoy_cluster_upstream_rq_time_bucket{cluster_name=~\"outbound[|]8000[|][|]chrome-service-api[.]chrome-service-(stage|prod)[.]svc[.]cluster[.]local\",le=\"+Inf\"}[5m])) - sum(increase(envoy_cluster_upstream_rq_time_bucket{cluster_name=~\"outbound[|]8000[|][|]chrome-service-api[.]chrome-service-(stage|prod)[.]svc[.]cluster[.]local\",le=\"2000.0\"}[5m])), 0)",
+              "expr": "(clamp_min(sum(increase(envoy_cluster_upstream_rq_time_bucket{cluster_name=\"outbound|8000||chrome-service-api.chrome-service-${environment:raw}.svc.cluster.local\",le=\"+Inf\"}[5m])) - sum(max without (le) (increase(envoy_cluster_upstream_rq_time_bucket{cluster_name=\"outbound|8000||chrome-service-api.chrome-service-${environment:raw}.svc.cluster.local\",le=~\"2000([.]0+)?\"}[5m]))), 0) unless count(increase(envoy_cluster_upstream_rq_time_bucket{cluster_name=\"outbound|8000||chrome-service-api.chrome-service-${environment:raw}.svc.cluster.local\",le=\"+Inf\"}[5m]) unless ignoring (le) increase(envoy_cluster_upstream_rq_time_bucket{cluster_name=\"outbound|8000||chrome-service-api.chrome-service-${environment:raw}.svc.cluster.local\",le=~\"2000([.]0+)?\"}[5m])))",
               "legendFormat": "Envoy",
               "instant": false,
               "range": true
@@ -494,7 +503,7 @@ data:
           "id": 33,
           "type": "timeseries",
           "title": "Gateway request rate",
-          "description": "Whole-service traffic on the selected cluster, split by gateway implementation.",
+          "description": "Whole-service traffic for the selected environment, split by gateway implementation.",
           "datasource": {"type": "prometheus", "uid": "${datasource}"},
           "gridPos": {"x": 0, "y": 53, "w": 12, "h": 8},
           "fieldConfig": {
@@ -510,7 +519,7 @@ data:
               "datasource": {"type": "prometheus", "uid": "${datasource}"},
               "refId": "A",
               "editorMode": "code",
-              "expr": "sum(rate(api_3scale_gateway_api_status{exported_service=\"chrome-service\",status!=\"\"}[$__rate_interval]))",
+              "expr": "sum(rate(api_3scale_gateway_api_status{exported_service=\"chrome-service\",namespace=\"3scale-${environment:raw}\",status!=\"\"}[$__rate_interval]))",
               "legendFormat": "3scale",
               "instant": false,
               "range": true
@@ -519,7 +528,7 @@ data:
               "datasource": {"type": "prometheus", "uid": "${datasource}"},
               "refId": "B",
               "editorMode": "code",
-              "expr": "sum(rate(envoy_cluster_upstream_rq{cluster_name=~\"outbound[|]8000[|][|]chrome-service-api[.]chrome-service-(stage|prod)[.]svc[.]cluster[.]local\",response_code_class!=\"\"}[$__rate_interval]))",
+              "expr": "sum(rate(envoy_cluster_upstream_rq{cluster_name=\"outbound|8000||chrome-service-api.chrome-service-${environment:raw}.svc.cluster.local\",response_code_class!=\"\"}[$__rate_interval]))",
               "legendFormat": "Envoy",
               "instant": false,
               "range": true
@@ -546,7 +555,7 @@ data:
               "datasource": {"type": "prometheus", "uid": "${datasource}"},
               "refId": "A",
               "editorMode": "code",
-              "expr": "sum by (status) (rate(api_3scale_gateway_api_status{exported_service=\"chrome-service\",status!=\"\"}[$__rate_interval]))",
+              "expr": "sum by (status) (rate(api_3scale_gateway_api_status{exported_service=\"chrome-service\",namespace=\"3scale-${environment:raw}\",status!=\"\"}[$__rate_interval]))",
               "legendFormat": "3scale {{status}}",
               "instant": false,
               "range": true
@@ -555,7 +564,7 @@ data:
               "datasource": {"type": "prometheus", "uid": "${datasource}"},
               "refId": "B",
               "editorMode": "code",
-              "expr": "sum by (response_code_class) (rate(envoy_cluster_upstream_rq{cluster_name=~\"outbound[|]8000[|][|]chrome-service-api[.]chrome-service-(stage|prod)[.]svc[.]cluster[.]local\",response_code_class!=\"\"}[$__rate_interval]))",
+              "expr": "sum by (response_code_class) (rate(envoy_cluster_upstream_rq{cluster_name=\"outbound|8000||chrome-service-api.chrome-service-${environment:raw}.svc.cluster.local\",response_code_class!=\"\"}[$__rate_interval]))",
               "legendFormat": "Envoy {{response_code_class}}",
               "instant": false,
               "range": true
@@ -582,7 +591,7 @@ data:
               "datasource": {"type": "prometheus", "uid": "${datasource}"},
               "refId": "A",
               "editorMode": "code",
-              "expr": "((sum(rate(api_3scale_gateway_api_status{exported_service=\"chrome-service\",status=\"5xx\"}[$__rate_interval]))) or (0 * sum(rate(api_3scale_gateway_api_status{exported_service=\"chrome-service\",status!=\"\"}[$__rate_interval])))) / (sum(rate(api_3scale_gateway_api_status{exported_service=\"chrome-service\",status!=\"\"}[$__rate_interval])) > 0)",
+              "expr": "((sum(rate(api_3scale_gateway_api_status{exported_service=\"chrome-service\",namespace=\"3scale-${environment:raw}\",status=\"5xx\"}[$__rate_interval]))) or (0 * sum(rate(api_3scale_gateway_api_status{exported_service=\"chrome-service\",namespace=\"3scale-${environment:raw}\",status!=\"\"}[$__rate_interval])))) / (sum(rate(api_3scale_gateway_api_status{exported_service=\"chrome-service\",namespace=\"3scale-${environment:raw}\",status!=\"\"}[$__rate_interval])) > 0)",
               "legendFormat": "3scale",
               "instant": false,
               "range": true
@@ -591,7 +600,7 @@ data:
               "datasource": {"type": "prometheus", "uid": "${datasource}"},
               "refId": "B",
               "editorMode": "code",
-              "expr": "((sum(rate(envoy_cluster_upstream_rq{cluster_name=~\"outbound[|]8000[|][|]chrome-service-api[.]chrome-service-(stage|prod)[.]svc[.]cluster[.]local\",response_code_class=\"5xx\"}[$__rate_interval]))) or (0 * sum(rate(envoy_cluster_upstream_rq{cluster_name=~\"outbound[|]8000[|][|]chrome-service-api[.]chrome-service-(stage|prod)[.]svc[.]cluster[.]local\",response_code_class!=\"\"}[$__rate_interval])))) / (sum(rate(envoy_cluster_upstream_rq{cluster_name=~\"outbound[|]8000[|][|]chrome-service-api[.]chrome-service-(stage|prod)[.]svc[.]cluster[.]local\",response_code_class!=\"\"}[$__rate_interval])) > 0)",
+              "expr": "((sum(rate(envoy_cluster_upstream_rq{cluster_name=\"outbound|8000||chrome-service-api.chrome-service-${environment:raw}.svc.cluster.local\",response_code_class=\"5xx\"}[$__rate_interval]))) or (0 * sum(rate(envoy_cluster_upstream_rq{cluster_name=\"outbound|8000||chrome-service-api.chrome-service-${environment:raw}.svc.cluster.local\",response_code_class!=\"\"}[$__rate_interval])))) / (sum(rate(envoy_cluster_upstream_rq{cluster_name=\"outbound|8000||chrome-service-api.chrome-service-${environment:raw}.svc.cluster.local\",response_code_class!=\"\"}[$__rate_interval])) > 0)",
               "legendFormat": "Envoy",
               "instant": false,
               "range": true
@@ -602,7 +611,7 @@ data:
           "id": 36,
           "type": "timeseries",
           "title": "Gateway share over 2 s",
-          "description": "The 5-minute fraction above the gateway histogram’s 2-second bucket; absent bucket data stays blank.",
+          "description": "The 5-minute fraction above the exact 2000 ms bucket. No data means zero requests or missing bucket data; it does not imply zero slow requests.",
           "datasource": {"type": "prometheus", "uid": "${datasource}"},
           "gridPos": {"x": 12, "y": 61, "w": 12, "h": 8},
           "fieldConfig": {
@@ -618,7 +627,7 @@ data:
               "datasource": {"type": "prometheus", "uid": "${datasource}"},
               "refId": "A",
               "editorMode": "code",
-              "expr": "clamp_min(sum(increase(api_3scale_gateway_api_time_bucket{exported_service=\"chrome-service\",le=\"+Inf\"}[5m])) - sum(increase(api_3scale_gateway_api_time_bucket{exported_service=\"chrome-service\",le=\"2000.0\"}[5m])), 0) / (sum(increase(api_3scale_gateway_api_time_bucket{exported_service=\"chrome-service\",le=\"+Inf\"}[5m])) > 0)",
+              "expr": "(clamp_min(sum(increase(api_3scale_gateway_api_time_bucket{exported_service=\"chrome-service\",namespace=\"3scale-${environment:raw}\",le=\"+Inf\"}[5m])) - sum(max without (le) (increase(api_3scale_gateway_api_time_bucket{exported_service=\"chrome-service\",namespace=\"3scale-${environment:raw}\",le=~\"2000([.]0+)?\"}[5m]))), 0) unless count(increase(api_3scale_gateway_api_time_bucket{exported_service=\"chrome-service\",namespace=\"3scale-${environment:raw}\",le=\"+Inf\"}[5m]) unless ignoring (le) increase(api_3scale_gateway_api_time_bucket{exported_service=\"chrome-service\",namespace=\"3scale-${environment:raw}\",le=~\"2000([.]0+)?\"}[5m]))) / (sum(increase(api_3scale_gateway_api_time_bucket{exported_service=\"chrome-service\",namespace=\"3scale-${environment:raw}\",le=\"+Inf\"}[5m])) > 0)",
               "legendFormat": "3scale",
               "instant": false,
               "range": true
@@ -627,7 +636,7 @@ data:
               "datasource": {"type": "prometheus", "uid": "${datasource}"},
               "refId": "B",
               "editorMode": "code",
-              "expr": "clamp_min(sum(increase(envoy_cluster_upstream_rq_time_bucket{cluster_name=~\"outbound[|]8000[|][|]chrome-service-api[.]chrome-service-(stage|prod)[.]svc[.]cluster[.]local\",le=\"+Inf\"}[5m])) - sum(increase(envoy_cluster_upstream_rq_time_bucket{cluster_name=~\"outbound[|]8000[|][|]chrome-service-api[.]chrome-service-(stage|prod)[.]svc[.]cluster[.]local\",le=\"2000.0\"}[5m])), 0) / (sum(increase(envoy_cluster_upstream_rq_time_bucket{cluster_name=~\"outbound[|]8000[|][|]chrome-service-api[.]chrome-service-(stage|prod)[.]svc[.]cluster[.]local\",le=\"+Inf\"}[5m])) > 0)",
+              "expr": "(clamp_min(sum(increase(envoy_cluster_upstream_rq_time_bucket{cluster_name=\"outbound|8000||chrome-service-api.chrome-service-${environment:raw}.svc.cluster.local\",le=\"+Inf\"}[5m])) - sum(max without (le) (increase(envoy_cluster_upstream_rq_time_bucket{cluster_name=\"outbound|8000||chrome-service-api.chrome-service-${environment:raw}.svc.cluster.local\",le=~\"2000([.]0+)?\"}[5m]))), 0) unless count(increase(envoy_cluster_upstream_rq_time_bucket{cluster_name=\"outbound|8000||chrome-service-api.chrome-service-${environment:raw}.svc.cluster.local\",le=\"+Inf\"}[5m]) unless ignoring (le) increase(envoy_cluster_upstream_rq_time_bucket{cluster_name=\"outbound|8000||chrome-service-api.chrome-service-${environment:raw}.svc.cluster.local\",le=~\"2000([.]0+)?\"}[5m]))) / (sum(increase(envoy_cluster_upstream_rq_time_bucket{cluster_name=\"outbound|8000||chrome-service-api.chrome-service-${environment:raw}.svc.cluster.local\",le=\"+Inf\"}[5m])) > 0)",
               "legendFormat": "Envoy",
               "instant": false,
               "range": true

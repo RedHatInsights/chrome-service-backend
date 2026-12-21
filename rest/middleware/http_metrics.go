@@ -33,16 +33,14 @@ func InstrumentAPIRequests(router chi.Routes, registerer prometheus.Registerer) 
 			next.ServeHTTP(wrapped, r)
 			elapsed := time.Since(start)
 
-			route := chi.RouteContext(r.Context()).RoutePattern()
-			if route == "" || route == chromeAPIPrefix+"/*" {
-				// A subrouter middleware can return before Chi resolves the leaf route.
-				// Look up the registered template without running the middleware again.
-				path := r.URL.RawPath
-				if path == "" {
-					path = r.URL.Path
-				}
-				route = router.Find(chi.NewRouteContext(), r.Method, path)
-				route = strings.TrimRight(route, "/")
+			routeContext := chi.RouteContext(r.Context())
+			route := routeContext.RoutePattern()
+			if route == chromeAPIPrefix+"/*" {
+				// Auth can return at the API mount before Chi resolves a leaf. Use
+				// the path Chi passed to that subrouter, preserving both URLFormat
+				// rewrites and escaped segments, rather than rereading the URL.
+				path := chromeAPIPrefix + routeContext.RoutePath
+				route = strings.TrimRight(router.Find(chi.NewRouteContext(), r.Method, path), "/")
 			}
 			if route == "" {
 				route = "unmatched"

@@ -16,6 +16,8 @@ import (
 	"github.com/RedHatInsights/chrome-service-backend/rest/util"
 
 	"gorm.io/datatypes"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type IntercomApp string
@@ -79,30 +81,35 @@ func GetUserIdentityData(user models.UserIdentity) (models.UserIdentity, error) 
 
 // Set visited bundle
 func AddVisitedBundle(user models.UserIdentity, bundle string) (models.UserIdentity, error) {
-	bundles, err := parseUserBundles(user)
-	if err != nil {
-		return models.UserIdentity{}, err
-	}
-	// if the bundles object does not exist create it
-	if bundles == nil {
-		bundles = make(map[string]bool)
-		err := json.Unmarshal([]byte(`{}`), &bundles)
-		if err != nil {
-			return user, err
+	var stored models.UserIdentity
+	err := database.DB.Transaction(func(tx *gorm.DB) error {
+		// The request identity can be stale. Lock and reload the database row so
+		// writers on any replica merge into the most recently committed value.
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Select("id", "visited_bundles").First(&stored, user.ID).Error; err != nil {
+			return err
 		}
-	}
-	bundles[bundle] = true
-	b, err := json.Marshal(bundles)
+		bundles, err := parseUserBundles(stored)
+		if err != nil {
+			return err
+		}
+		if bundles == nil {
+			bundles = make(map[string]bool)
+		}
+		bundles[bundle] = true
+		updated, err := json.Marshal(bundles)
+		if err != nil {
+			return err
+		}
+		stored.VisitedBundles = updated
+		return tx.Model(&stored).Update("visited_bundles", stored.VisitedBundles).Error
+	})
 	if err != nil {
-		return models.UserIdentity{}, err
+		return user, err
 	}
-	// update the bundle reference for the function scope
-	user.VisitedBundles = b
-	err = database.DB.Model(&user).Update("visited_bundles", user.VisitedBundles).Error
-	if err == nil {
-		util.UsersCache.Delete(user.AccountId)
-	}
-	return user, err
+	user.VisitedBundles = stored.VisitedBundles
+	util.UsersCache.Delete(user.AccountId)
+	return user, nil
 }
 
 func GetVisitedBundles(user models.UserIdentity) (map[string]bool, error) {

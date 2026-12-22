@@ -87,3 +87,44 @@ func TestWorkspaceUpdateDoesNotRestoreStaleBundles(t *testing.T) {
 		}
 	})
 }
+
+func TestAddVisitedBundleWithStaleIdentities(t *testing.T) {
+	t.Run("Should preserve distinct writes, existing bundles, and idempotency", func(t *testing.T) {
+		previousCache := util.UsersCache
+		util.InitUserIdentitiesCache()
+		t.Cleanup(func() { util.UsersCache = previousCache })
+		user, err := CreateIdentity(t.Name(), false)
+		if !assert.NoError(t, err) {
+			return
+		}
+		t.Cleanup(func() { assert.NoError(t, database.DB.Unscoped().Delete(&user).Error) })
+		original, err := AddVisitedBundle(user, "openshift")
+		if !assert.NoError(t, err) {
+			return
+		}
+		// Both request identities are captured before either new bundle is written.
+		first, second := original, original
+		if _, err := AddVisitedBundle(first, "insights"); !assert.NoError(t, err) {
+			return
+		}
+		want := map[string]bool{"openshift": true, "insights": true, "ansible": true}
+		for range 2 {
+			updated, err := AddVisitedBundle(second, "ansible")
+			if !assert.NoError(t, err) {
+				return
+			}
+			bundles, err := GetVisitedBundles(updated)
+			if assert.NoError(t, err) {
+				assert.Equal(t, want, bundles, "the write response should contain all committed visits")
+			}
+		}
+		var persisted models.UserIdentity
+		if !assert.NoError(t, database.DB.First(&persisted, user.ID).Error) {
+			return
+		}
+		bundles, err := GetVisitedBundles(persisted)
+		if assert.NoError(t, err) {
+			assert.Equal(t, want, bundles)
+		}
+	})
+}

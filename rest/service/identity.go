@@ -97,7 +97,10 @@ func AddVisitedBundle(user models.UserIdentity, bundle string) (models.UserIdent
 	}
 	// update the bundle reference for the function scope
 	user.VisitedBundles = b
-	err = database.DB.Model(&user).Update("visited_bundles", bundles).Error
+	err = database.DB.Model(&user).Update("visited_bundles", user.VisitedBundles).Error
+	if err == nil {
+		util.UsersCache.Delete(user.AccountId)
+	}
 	return user, err
 }
 
@@ -107,41 +110,25 @@ func GetVisitedBundles(user models.UserIdentity) (map[string]bool, error) {
 
 // Create the user object and add the row if not already in DB
 func CreateIdentity(userId string, skipCache bool) (models.UserIdentity, error) {
-	identity := models.UserIdentity{
-		AccountId:        userId,
-		FirstLogin:       true,
-		DayOne:           true,
-		LastLogin:        time.Now(),
-		LastVisitedPages: datatypes.NewJSONType([]models.VisitedPage{}),
-		FavoritePages:    []models.FavoritePage{},
-		SelfReport:       models.SelfReport{},
-		VisitedBundles:   nil,
-		ActiveWorkspace:  "default",
-	}
-	err := json.Unmarshal([]byte(`{}`), &identity.VisitedBundles)
-	if err != nil {
-		return models.UserIdentity{}, err
-	}
-
-	/**
-	* Because we pass the object from the middleware to the rest of the application,
-	* we don't have to worry about invalidation the cache, as the object is passed by reference
-	* saves a lot DB queries.
-	 */
-	cachedIdentity, ok := util.UsersCache.Get(userId)
-	if !skipCache && ok {
-		return cachedIdentity, nil
-	}
-
-	res := database.DB.Where("account_id = ?", userId).FirstOrCreate(&identity)
-	err = res.Error
-
-	// set the cache after successful DB operation
-	if err == nil {
-		util.UsersCache.Set(userId, identity)
-	}
-
-	return identity, err
+	return util.UsersCache.GetOrLoad(userId, skipCache, func() (models.UserIdentity, error) {
+		identity := models.UserIdentity{
+			AccountId:        userId,
+			FirstLogin:       true,
+			DayOne:           true,
+			LastLogin:        time.Now(),
+			LastVisitedPages: datatypes.NewJSONType([]models.VisitedPage{}),
+			FavoritePages:    []models.FavoritePage{},
+			SelfReport:       models.SelfReport{},
+			VisitedBundles:   nil,
+			ActiveWorkspace:  "default",
+		}
+		err := json.Unmarshal([]byte(`{}`), &identity.VisitedBundles)
+		if err != nil {
+			return models.UserIdentity{}, err
+		}
+		err = database.DB.Where("account_id = ?", userId).FirstOrCreate(&identity).Error
+		return identity, err
+	})
 }
 
 func encodeKey(namespace string, userId string) (string, error) {
@@ -199,9 +186,9 @@ func UpdateActiveWorkspace(identity *models.UserIdentity, workspace string) erro
 	identity.ActiveWorkspace = workspace
 	err := database.DB.Model(identity).Update("active_workspace", workspace).Error
 
-	// set the cache after successful DB operation
+	// The request identity may predate another write to this row.
 	if err == nil {
-		util.UsersCache.Set(identity.AccountId, *identity)
+		util.UsersCache.Delete(identity.AccountId)
 	}
 
 	return err

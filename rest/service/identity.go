@@ -97,7 +97,10 @@ func AddVisitedBundle(user models.UserIdentity, bundle string) (models.UserIdent
 	}
 	// update the bundle reference for the function scope
 	user.VisitedBundles = b
-	err = database.DB.Model(&user).Update("visited_bundles", bundles).Error
+	err = database.DB.Model(&user).Update("visited_bundles", user.VisitedBundles).Error
+	if err == nil {
+		util.UsersCache.Delete(user.AccountId)
+	}
 	return user, err
 }
 
@@ -123,11 +126,7 @@ func CreateIdentity(userId string, skipCache bool) (models.UserIdentity, error) 
 		return models.UserIdentity{}, err
 	}
 
-	/**
-	* Because we pass the object from the middleware to the rest of the application,
-	* we don't have to worry about invalidation the cache, as the object is passed by reference
-	* saves a lot DB queries.
-	 */
+	// Cached identities are returned by value. Updating the database does not update this snapshot.
 	cachedIdentity, ok := util.UsersCache.Get(userId)
 	if !skipCache && ok {
 		return cachedIdentity, nil

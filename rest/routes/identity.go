@@ -37,7 +37,7 @@ type AddVisitedBundlePayload struct {
 // Use the user obj in context to pull full data row from DB
 func GetUserIdentity(w http.ResponseWriter, r *http.Request) {
 	user := r.Context().Value(util.USER_CTX_KEY).(models.UserIdentity)
-	updatedUser, err := service.GetUserIdentityData(user)
+	updatedUser, err := service.GetUserIdentityData(r.Context(), user)
 	if err != nil {
 		panic(err)
 	}
@@ -88,7 +88,7 @@ func AddVisitedBundle(w http.ResponseWriter, r *http.Request) {
 
 func GetVisitedBundles(w http.ResponseWriter, r *http.Request) {
 	user := r.Context().Value(util.USER_CTX_KEY).(models.UserIdentity)
-	bundle, err := service.GetVisitedBundles(user)
+	bundle, err := service.ReadVisitedBundles(r.Context(), user.ID)
 	if err != nil {
 		panic(err)
 	}

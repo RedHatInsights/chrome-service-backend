@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
@@ -67,13 +68,33 @@ func parseUserBundles(user models.UserIdentity) (map[string]bool, error) {
 	return bundles, err
 }
 
-// Get user data complete with it's related tables.
-func GetUserIdentityData(user models.UserIdentity) (models.UserIdentity, error) {
+// GetUserIdentityData enriches the request identity with fields that must be read from storage.
+func GetUserIdentityData(ctx context.Context, user models.UserIdentity) (models.UserIdentity, error) {
+	persisted, err := loadVisitedBundles(ctx, user.ID)
+	if err != nil {
+		return user, err
+	}
+	user.VisitedBundles = persisted.VisitedBundles
 	var favoritePages []models.FavoritePage
-	err := database.DB.Model(&user).Association("FavoritePages").Find(&favoritePages)
-
+	err = database.DB.WithContext(ctx).Model(&user).Association("FavoritePages").Find(&favoritePages)
 	user.FavoritePages = favoritePages
 	return user, err
+}
+
+// ReadVisitedBundles returns the current visits independently of the local identity cache.
+func ReadVisitedBundles(ctx context.Context, id uint) (map[string]bool, error) {
+	persisted, err := loadVisitedBundles(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	return GetVisitedBundles(persisted)
+}
+
+func loadVisitedBundles(ctx context.Context, id uint) (models.UserIdentity, error) {
+	// Another replica can commit a visit without invalidating this process's cache.
+	var persisted models.UserIdentity
+	err := database.DB.WithContext(ctx).Select("visited_bundles").Where("id = ?", id).Take(&persisted).Error
+	return persisted, err
 }
 
 // Set visited bundle

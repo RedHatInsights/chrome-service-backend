@@ -61,3 +61,29 @@ func TestAddVisitedBundleReadAfterWrite(t *testing.T) {
 		}
 	})
 }
+
+func TestWorkspaceUpdateDoesNotRestoreStaleBundles(t *testing.T) {
+	t.Run("Should reload the written bundle after a workspace update from an older snapshot", func(t *testing.T) {
+		previousCache := util.UsersCache
+		util.InitUserIdentitiesCache()
+		t.Cleanup(func() { util.UsersCache = previousCache })
+		user, err := CreateIdentity(t.Name(), false)
+		if !assert.NoError(t, err) {
+			return
+		}
+		t.Cleanup(func() { assert.NoError(t, database.DB.Unscoped().Delete(&user).Error) })
+		_, err = AddVisitedBundle(user, "insights")
+		if !assert.NoError(t, err) || !assert.NoError(t, UpdateActiveWorkspace(&user, "new-workspace")) {
+			return
+		}
+		got, err := CreateIdentity(user.AccountId, false)
+		if !assert.NoError(t, err) {
+			return
+		}
+		bundles, err := GetVisitedBundles(got)
+		if assert.NoError(t, err) {
+			assert.True(t, bundles["insights"])
+			assert.Equal(t, "new-workspace", got.ActiveWorkspace)
+		}
+	})
+}

@@ -1,24 +1,26 @@
 package e2e
 
 import (
+	"fmt"
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 )
 
 type UserIdentityResponse struct {
-	AccountId        string                 `json:"accountId"`
-	FirstLogin       bool                   `json:"firstLogin"`
-	DayOne           bool                   `json:"dayOne"`
-	LastLogin        string                 `json:"lastLogin"`
-	LastVisitedPages []VisitedPage          `json:"lastVisitedPages"`
-	FavoritePages    []FavoritePage         `json:"favoritePages"`
-	SelfReport       SelfReport             `json:"selfReport"`
-	VisitedBundles   map[string]bool        `json:"visitedBundles"`
-	UIPreview        bool                   `json:"uiPreview"`
-	UIPreviewSeen    bool                   `json:"uiPreviewSeen"`
-	ActiveWorkspace  string                 `json:"activeWorkspace"`
+	AccountId        string          `json:"accountId"`
+	FirstLogin       bool            `json:"firstLogin"`
+	DayOne           bool            `json:"dayOne"`
+	LastLogin        string          `json:"lastLogin"`
+	LastVisitedPages []VisitedPage   `json:"lastVisitedPages"`
+	FavoritePages    []FavoritePage  `json:"favoritePages"`
+	SelfReport       SelfReport      `json:"selfReport"`
+	VisitedBundles   map[string]bool `json:"visitedBundles"`
+	UIPreview        bool            `json:"uiPreview"`
+	UIPreviewSeen    bool            `json:"uiPreviewSeen"`
+	ActiveWorkspace  string          `json:"activeWorkspace"`
 }
 
 type VisitedPage struct {
@@ -67,7 +69,7 @@ func TestUpdateUserPreview(t *testing.T) {
 		"uiPreview": true,
 	}
 
-	resp, body, err := client.POST(APIBasePath + "/user/update-ui-preview", payload)
+	resp, body, err := client.POST(APIBasePath+"/user/update-ui-preview", payload)
 	assert.NoError(t, err, "POST /user/update-ui-preview should not error")
 	client.AssertStatusCode(resp, http.StatusOK)
 
@@ -81,7 +83,7 @@ func TestUpdateUserPreview(t *testing.T) {
 
 	// Test disabling UI preview
 	payload["uiPreview"] = false
-	resp, body, err = client.POST(APIBasePath + "/user/update-ui-preview", payload)
+	resp, body, err = client.POST(APIBasePath+"/user/update-ui-preview", payload)
 	assert.NoError(t, err, "POST /user/update-ui-preview should not error")
 	client.AssertStatusCode(resp, http.StatusOK)
 
@@ -95,7 +97,7 @@ func TestMarkPreviewSeen(t *testing.T) {
 	config := GetConfig()
 	client := NewTestClient(t, config)
 
-	resp, body, err := client.POST(APIBasePath + "/user/mark-preview-seen", nil)
+	resp, body, err := client.POST(APIBasePath+"/user/mark-preview-seen", nil)
 	assert.NoError(t, err, "POST /user/mark-preview-seen should not error")
 	client.AssertStatusCode(resp, http.StatusOK)
 
@@ -116,7 +118,7 @@ func TestUpdateActiveWorkspace(t *testing.T) {
 		"activeWorkspace": "test-workspace-123",
 	}
 
-	resp, body, err := client.POST(APIBasePath + "/user/update-active-workspace", payload)
+	resp, body, err := client.POST(APIBasePath+"/user/update-active-workspace", payload)
 	assert.NoError(t, err, "POST /user/update-active-workspace should not error")
 	client.AssertStatusCode(resp, http.StatusOK)
 
@@ -137,7 +139,7 @@ func TestAddVisitedBundle(t *testing.T) {
 		"bundle": "insights",
 	}
 
-	resp, body, err := client.POST(APIBasePath + "/user/visited-bundles", payload)
+	resp, body, err := client.POST(APIBasePath+"/user/visited-bundles", payload)
 	assert.NoError(t, err, "POST /user/visited-bundles should not error")
 	client.AssertStatusCode(resp, http.StatusOK)
 
@@ -156,6 +158,51 @@ func TestAddVisitedBundle(t *testing.T) {
 	visited, exists := userResponse.Data.VisitedBundles["insights"]
 	assert.True(t, exists, "insights bundle should exist in visited bundles")
 	assert.True(t, visited, "insights bundle should be marked as visited")
+}
+
+func TestConcurrentVisitedBundleWrites(t *testing.T) {
+	t.Run("Should persist distinct simultaneous visits", func(t *testing.T) {
+		config := GetConfig()
+		config.UserID = fmt.Sprintf("%s-bundles-%d", config.UserID, time.Now().UnixNano())
+		client := NewTestClient(t, config)
+		resp, _, err := client.POST(APIBasePath+"/user/visited-bundles", map[string]string{"bundle": "openshift"})
+		if !assert.NoError(t, err) {
+			return
+		}
+		client.AssertStatusCode(resp, http.StatusOK)
+
+		type result struct {
+			bundle string
+			resp   *http.Response
+			err    error
+		}
+		start := make(chan struct{})
+		results := make(chan result, 2)
+		for _, bundle := range []string{"insights", "ansible"} {
+			go func() {
+				<-start
+				resp, _, err := client.POST(APIBasePath+"/user/visited-bundles", map[string]string{"bundle": bundle})
+				results <- result{bundle, resp, err}
+			}()
+		}
+		close(start)
+		for range 2 {
+			write := <-results
+			if assert.NoError(t, write.err, "write %s", write.bundle) {
+				client.AssertStatusCode(write.resp, http.StatusOK)
+			}
+		}
+
+		// Check persisted state, independent of which replica cached the identity.
+		resp, body, err := client.GET(APIBasePath + "/user?skip-identity-cache=true")
+		if !assert.NoError(t, err) {
+			return
+		}
+		client.AssertStatusCode(resp, http.StatusOK)
+		var identity EntityResponse[UserIdentityResponse]
+		client.AssertJSONResponse(body, &identity)
+		assert.Equal(t, map[string]bool{"openshift": true, "insights": true, "ansible": true}, identity.Data.VisitedBundles)
+	})
 }
 
 func TestUserOnboardingFlow(t *testing.T) {

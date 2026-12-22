@@ -16,6 +16,8 @@ import (
 	"github.com/RedHatInsights/chrome-service-backend/rest/util"
 
 	"gorm.io/datatypes"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type IntercomApp string
@@ -79,27 +81,35 @@ func GetUserIdentityData(user models.UserIdentity) (models.UserIdentity, error) 
 
 // Set visited bundle
 func AddVisitedBundle(user models.UserIdentity, bundle string) (models.UserIdentity, error) {
-	bundles, err := parseUserBundles(user)
-	if err != nil {
-		return models.UserIdentity{}, err
-	}
-	// if the bundles object does not exist create it
-	if bundles == nil {
-		bundles = make(map[string]bool)
-		err := json.Unmarshal([]byte(`{}`), &bundles)
-		if err != nil {
-			return user, err
+	var stored models.UserIdentity
+	err := database.DB.Transaction(func(tx *gorm.DB) error {
+		// The request identity can be stale. Lock and reload the database row so
+		// writers on any replica merge into the most recently committed value.
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Select("id", "visited_bundles").First(&stored, user.ID).Error; err != nil {
+			return err
 		}
-	}
-	bundles[bundle] = true
-	b, err := json.Marshal(bundles)
+		bundles, err := parseUserBundles(stored)
+		if err != nil {
+			return err
+		}
+		if bundles == nil {
+			bundles = make(map[string]bool)
+		}
+		bundles[bundle] = true
+		updated, err := json.Marshal(bundles)
+		if err != nil {
+			return err
+		}
+		stored.VisitedBundles = updated
+		return tx.Model(&stored).Update("visited_bundles", stored.VisitedBundles).Error
+	})
 	if err != nil {
-		return models.UserIdentity{}, err
+		return user, err
 	}
-	// update the bundle reference for the function scope
-	user.VisitedBundles = b
-	err = database.DB.Model(&user).Update("visited_bundles", bundles).Error
-	return user, err
+	user.VisitedBundles = stored.VisitedBundles
+	util.UsersCache.Delete(user.AccountId)
+	return user, nil
 }
 
 func GetVisitedBundles(user models.UserIdentity) (map[string]bool, error) {
@@ -108,41 +118,25 @@ func GetVisitedBundles(user models.UserIdentity) (map[string]bool, error) {
 
 // Create the user object and add the row if not already in DB
 func CreateIdentity(userId string, skipCache bool) (models.UserIdentity, error) {
-	identity := models.UserIdentity{
-		AccountId:        userId,
-		FirstLogin:       true,
-		DayOne:           true,
-		LastLogin:        time.Now(),
-		LastVisitedPages: datatypes.NewJSONType([]models.VisitedPage{}),
-		FavoritePages:    []models.FavoritePage{},
-		SelfReport:       models.SelfReport{},
-		VisitedBundles:   nil,
-		ActiveWorkspace:  "default",
-	}
-	err := json.Unmarshal([]byte(`{}`), &identity.VisitedBundles)
-	if err != nil {
-		return models.UserIdentity{}, err
-	}
-
-	/**
-	* Because we pass the object from the middleware to the rest of the application,
-	* we don't have to worry about invalidation the cache, as the object is passed by reference
-	* saves a lot DB queries.
-	 */
-	cachedIdentity, ok := util.UsersCache.Get(userId)
-	if !skipCache && ok {
-		return cachedIdentity, nil
-	}
-
-	res := database.DB.Where("account_id = ?", userId).FirstOrCreate(&identity)
-	err = res.Error
-
-	// set the cache after successful DB operation
-	if err == nil {
-		util.UsersCache.Set(userId, identity)
-	}
-
-	return identity, err
+	return util.UsersCache.GetOrLoad(userId, skipCache, func() (models.UserIdentity, error) {
+		identity := models.UserIdentity{
+			AccountId:        userId,
+			FirstLogin:       true,
+			DayOne:           true,
+			LastLogin:        time.Now(),
+			LastVisitedPages: datatypes.NewJSONType([]models.VisitedPage{}),
+			FavoritePages:    []models.FavoritePage{},
+			SelfReport:       models.SelfReport{},
+			VisitedBundles:   nil,
+			ActiveWorkspace:  "default",
+		}
+		err := json.Unmarshal([]byte(`{}`), &identity.VisitedBundles)
+		if err != nil {
+			return models.UserIdentity{}, err
+		}
+		err = database.DB.Where("account_id = ?", userId).FirstOrCreate(&identity).Error
+		return identity, err
+	})
 }
 
 func encodeKey(namespace string, userId string) (string, error) {
@@ -200,9 +194,9 @@ func UpdateActiveWorkspace(identity *models.UserIdentity, workspace string) erro
 	identity.ActiveWorkspace = workspace
 	err := database.DB.Model(identity).Update("active_workspace", workspace).Error
 
-	// set the cache after successful DB operation
+	// The request identity may predate another write to this row.
 	if err == nil {
-		util.UsersCache.Set(identity.AccountId, *identity)
+		util.UsersCache.Delete(identity.AccountId)
 	}
 
 	return err

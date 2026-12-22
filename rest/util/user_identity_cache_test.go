@@ -52,3 +52,44 @@ func TestCache(t *testing.T) {
 		assert.Equal(t, models.UserIdentity{}, identity)
 	})
 }
+
+func TestCacheLoadInvalidation(t *testing.T) {
+	t.Run("Should not restore an invalidated snapshot after a newer fill", func(t *testing.T) {
+		cache := &util.UserIdentityCache{Identities: make(map[string]util.CacheEntry)}
+		const account = "test"
+		stale := models.UserIdentity{AccountId: account, ActiveWorkspace: "old"}
+		fresh := models.UserIdentity{AccountId: account, ActiveWorkspace: "new"}
+		started, resume, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+		go func() {
+			defer close(done)
+			_, _ = cache.GetOrLoad(account, false, func() (models.UserIdentity, error) {
+				close(started)
+				<-resume
+				return stale, nil
+			})
+		}()
+		<-started
+		cache.Delete(account)
+		_, err := cache.GetOrLoad(account, false, func() (models.UserIdentity, error) { return fresh, nil })
+		close(resume)
+		<-done
+		assert.NoError(t, err)
+		got, hit := cache.Get(account)
+		assert.True(t, hit)
+		assert.Equal(t, fresh, got)
+	})
+
+	t.Run("Should leave unrelated in-flight loads cacheable", func(t *testing.T) {
+		cache := &util.UserIdentityCache{Identities: make(map[string]util.CacheEntry)}
+		const account = "test"
+		want := models.UserIdentity{AccountId: account}
+		_, err := cache.GetOrLoad(account, false, func() (models.UserIdentity, error) {
+			cache.Delete("unrelated")
+			return want, nil
+		})
+		assert.NoError(t, err)
+		got, hit := cache.Get(account)
+		assert.True(t, hit)
+		assert.Equal(t, want, got)
+	})
+}
